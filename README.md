@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Resources/Iris.xcassets/AppIcon.appiconset/Iris-Black.png">
-    <img src="Resources/Iris.xcassets/AppIcon.appiconset/Iris-White.png" width="180" alt="Iris icon">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/Iris-Black.png">
+    <img src="docs/Iris-White.png" width="180" alt="Iris icon">
   </picture>
 </p>
 
