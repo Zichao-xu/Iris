@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/Iris-Black.png">
-    <img src="docs/Iris-White.png" width="210" alt="Iris icon">
-  </picture>
+  <img src="docs/Iris-Black.png" width="210" alt="Iris icon">
 </p>
 
 <h1 align="center">Iris</h1>
