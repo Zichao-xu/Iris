@@ -34,6 +34,10 @@
 
 <p align="center"><sub>Original Blu-ray menu playback with bilingual external subtitles.</sub></p>
 
+<p align="center"><img src="docs/iphone-preview.png" width="100%" alt="Iris iPhone 版预览，原创蓝光菜单左右两侧用虚化画面填充"></p>
+
+<p align="center"><sub>iPhone 版开发预览 · 基于模拟器截图制作的机身效果图，使用原创演示碟。当前发布版适用于 macOS。</sub></p>
+
 ## 功能
 
 - 读取已挂载的 Blu-ray，识别 First Play、Top Menu、HDMV 与 BD-J 能力
