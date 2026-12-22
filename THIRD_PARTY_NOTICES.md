@@ -1,6 +1,6 @@
 # Third-party notices
 
-BD Menu Player interoperates with the following third-party components. They
+Iris interoperates with the following third-party components. They
 are not authored by this project and remain subject to their own licenses.
 
 ## VLC / LibVLC

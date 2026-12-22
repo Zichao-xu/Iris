@@ -1,7 +1,7 @@
 import XCTest
 import Foundation
 import CASSBridge
-@testable import BDMenuPlayer
+@testable import Iris
 
 @MainActor
 final class SubtitleSystemTests: XCTestCase {
@@ -21,7 +21,7 @@ final class SubtitleSystemTests: XCTestCase {
         Data((header + "Dialogue: 0,0:00:02.00,0:00:06.00,Default,,0,0,0,," + body + "\n").utf8)
     }
     private func root() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "BDMenuPlayerTests-" + UUID().uuidString)
+        let url = FileManager.default.temporaryDirectory.appending(path: "IrisTests-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return url
@@ -181,11 +181,11 @@ final class SubtitleSystemTests: XCTestCase {
         XCTAssertEqual(sample.paused(at:1200).time(at:1000),1200)
     }
     func testMissingFontIsReportedInsteadOfAssumingSilentFallbackIsExact() {
-        XCTAssertEqual(SubtitleFonts.missing(["BDMenuPlayer-font-that-does-not-exist"],imported:[]),["BDMenuPlayer-font-that-does-not-exist"])
+        XCTAssertEqual(SubtitleFonts.missing(["Iris-font-that-does-not-exist"],imported:[]),["Iris-font-that-does-not-exist"])
         XCTAssertTrue(SubtitleFonts.missing(["Helvetica Neue"],imported:[]).isEmpty)
     }
     func testConfiguredRealSubtitleRenderingAndCost() async throws {
-        guard let path=ProcessInfo.processInfo.environment["BD_MENU_PLAYER_TEST_SUBTITLE"] else { throw XCTSkip("Set a real subtitle fixture") }
+        guard let path=ProcessInfo.processInfo.environment["IRIS_TEST_SUBTITLE"] else { throw XCTSkip("Set a real subtitle fixture") }
         let start=Date(),doc=try SubtitleDocument(url:URL(fileURLWithPath:path))
         let renderer=ASSSubtitleRenderer(),token=try await renderer.prepare(data:doc.rendererData(),fontsDirectory:try root())
         let prepared=Date().timeIntervalSince(start)
@@ -199,5 +199,19 @@ final class SubtitleSystemTests: XCTestCase {
         XCTAssertGreaterThan(doc.eventCount,0)
         XCTAssertGreaterThan(updates,0)
         await renderer.discard(token)
+    }
+
+    func testLegacyLibraryIsCopiedOnceAndNeverOverwritesTheCurrentOne() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "IrisTests-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let legacy = base.appending(path: "BDMenuPlayer/SubtitleLibrary"), current = base.appending(path: "Iris/SubtitleLibrary")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: legacy.appending(path: "library.json"))
+        _ = SubtitleStorage.adoptLegacyLibrary(from: legacy, to: current)
+        XCTAssertEqual(try String(contentsOf: current.appending(path: "library.json"), encoding: .utf8), "old")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacy.path))
+        try Data("new".utf8).write(to: current.appending(path: "library.json"))
+        _ = SubtitleStorage.adoptLegacyLibrary(from: legacy, to: current)
+        XCTAssertEqual(try String(contentsOf: current.appending(path: "library.json"), encoding: .utf8), "new")
     }
 }

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 project_dir="${0:A:h:h}"
-app_dir="${BD_MENU_PLAYER_APP_DIR:-$project_dir/.build/BDMenuPlayer.app}"
+app_dir="${IRIS_APP_DIR:-$project_dir/.build/Iris.app}"
 vlc_dir="$project_dir/Dependencies/VLC"
 ass_dir="$project_dir/Dependencies/ASS"
 
@@ -17,13 +17,30 @@ if [[ ! -f "$vlc_dir/lib/libvlc.dylib" ]]; then
     exit 1
 fi
 
+# The macOS 27 SDK declares SwiftUI's @State as a macro whose plugin ships only
+# with Xcode. With Command Line Tools alone, fall back to the newest macOS 26
+# SDK (still installed alongside), where @State is a plain property wrapper.
+if [[ -z "${SDKROOT:-}" && "$(xcode-select -p)" == */CommandLineTools* ]]; then
+    sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+    if [[ "${sdk_version%%.*}" -ge 27 ]]; then
+        sdks_dir="$(dirname "$(xcrun --sdk macosx --show-sdk-path)")"
+        fallback_sdks=("$sdks_dir"/MacOSX26*.sdk(Nn))
+        if (( ${#fallback_sdks} == 0 )); then
+            echo "macOS $sdk_version SDK needs Xcode's SwiftUI macro plugin, and no macOS 26 SDK was found. Install Xcode or set SDKROOT." >&2
+            exit 1
+        fi
+        export SDKROOT="${fallback_sdks[-1]}"
+        echo "Command Line Tools lack the SwiftUI macro plugin; building with ${SDKROOT:t}." >&2
+    fi
+fi
+
 cd "$project_dir"
 swift build -c release
 
 mkdir -p "$app_dir/Contents/MacOS"
 mkdir -p "$app_dir/Contents/Resources"
 
-cp "$project_dir/.build/out/Products/Release/BDMenuPlayer" "$app_dir/Contents/MacOS/BDMenuPlayer"
+cp "$project_dir/.build/out/Products/Release/Iris" "$app_dir/Contents/MacOS/Iris"
 cp "$project_dir/Resources/Info.plist" "$app_dir/Contents/Info.plist"
 cp "$project_dir/Resources/AppIcon.icns" "$app_dir/Contents/Resources/AppIcon.icns"
 cp "$project_dir/LICENSE" "$app_dir/Contents/Resources/LICENSE.txt"
@@ -31,11 +48,11 @@ cp "$project_dir/THIRD_PARTY_NOTICES.md" "$app_dir/Contents/Resources/THIRD_PART
 
 # SwiftPM embeds local build paths in symbols and adds a development rpath.
 # Neither is needed by the self-contained application bundle.
-strip -S -x "$app_dir/Contents/MacOS/BDMenuPlayer"
+strip -S -x "$app_dir/Contents/MacOS/Iris"
 install_name_tool -delete_rpath "$project_dir/Dependencies/VLC/lib" \
-    "$app_dir/Contents/MacOS/BDMenuPlayer" 2>/dev/null || true
+    "$app_dir/Contents/MacOS/Iris" 2>/dev/null || true
 
-install_name_tool -delete_rpath "$ass_dir/lib" "$app_dir/Contents/MacOS/BDMenuPlayer" 2>/dev/null || true
+install_name_tool -delete_rpath "$ass_dir/lib" "$app_dir/Contents/MacOS/Iris" 2>/dev/null || true
 cp "$project_dir/Dependencies/libass-0.17.5/COPYING" "$app_dir/Contents/Resources/libass-LICENSE.txt"
 ditto "$vlc_dir" "$app_dir/Contents/Resources/VLC"
 
@@ -49,6 +66,12 @@ mkdir -p "$frameworks_dir"
 
 external_deps() {
     otool -L "$1" | awk 'NR > 1 { print $1 }' | grep -E '^(/opt/homebrew/|.*Dependencies/(ASS|Compat)/)' || true
+    # Some bottles (brotli) name their own siblings through @rpath.
+    local sibling
+    for sibling in $(otool -L "$1" | awk 'NR > 1 { print $1 }' | grep '^@rpath/' || true); do
+        [[ -f "${1:A:h}/${sibling:t}" ]] && echo "${1:A:h}/${sibling:t}"
+    done
+    return 0
 }
 
 bundle_dylib() {
@@ -78,7 +101,7 @@ bundle_dylib() {
     done
 }
 
-executable="$app_dir/Contents/MacOS/BDMenuPlayer"
+executable="$app_dir/Contents/MacOS/Iris"
 for dep in $(external_deps "$executable"); do
     install_name_tool -change "$dep" "@rpath/${dep:t}" "$executable"
     bundle_dylib "$dep"

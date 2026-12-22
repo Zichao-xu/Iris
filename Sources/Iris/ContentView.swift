@@ -85,7 +85,7 @@ private struct PlayerSurfaceView: View {
     private var blocker: PlaybackFailure? {
         if let failure = playback.failure { return failure }
         if disc.info.needsDecryptionBackend {
-            return .decryption(backendInstalled: BackendLocator.makeMKVLibrary != nil)
+            return .decryption
         }
         return nil
     }
@@ -424,10 +424,20 @@ private struct PlaybackBlockerView: View {
                     .buttonStyle(.glassProminent)
                     Button("重新检测", systemImage: "arrow.clockwise", action: onRecheck)
                         .buttonStyle(.glass)
+                case .decryptionBackendBlocked:
+                    Button("允许 MakeMKV", systemImage: "checkmark.shield") {
+                        if BackendLocator.clearMakeMKVQuarantine() {
+                            onRecheck()
+                        } else if let pane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Security") {
+                            NSWorkspace.shared.open(pane)
+                        }
+                    }
+                    .buttonStyle(.glassProminent)
+                    Button("重新检测", systemImage: "arrow.clockwise", action: onRecheck)
+                        .buttonStyle(.glass)
                 case .decryptionBackendInactive:
                     Button("打开 MakeMKV", systemImage: "arrow.up.forward.app") {
-                        if let app = BackendLocator.makeMKVLibrary?
-                            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() {
+                        if let app = BackendLocator.makeMKVApp {
                             NSWorkspace.shared.open(app)
                         }
                     }

@@ -3,7 +3,7 @@ import CVLCBridge
 import Darwin
 import Foundation
 import XCTest
-@testable import BDMenuPlayer
+@testable import Iris
 
 final class DiscProbeTests: XCTestCase {
     func testLibblurayRuntimeIsAvailable() {
@@ -100,9 +100,9 @@ final class DiscProbeTests: XCTestCase {
     }
 
     private func configuredDiscURL() throws -> URL {
-        guard let path = ProcessInfo.processInfo.environment["BD_MENU_PLAYER_TEST_DISC"],
+        guard let path = ProcessInfo.processInfo.environment["IRIS_TEST_DISC"],
               FileManager.default.fileExists(atPath: path + "/BDMV/index.bdmv") else {
-            throw XCTSkip("Set BD_MENU_PLAYER_TEST_DISC to a mounted Blu-ray volume")
+            throw XCTSkip("Set IRIS_TEST_DISC to a mounted Blu-ray volume")
         }
         return URL(fileURLWithPath: path)
     }

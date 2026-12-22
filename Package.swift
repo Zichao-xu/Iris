@@ -9,12 +9,12 @@ let vlcRoot = packageRoot + "/Dependencies/VLC"
 let assRoot = packageRoot + "/Dependencies/ASS"
 
 let package = Package(
-    name: "BDMenuPlayer",
+    name: "Iris",
     platforms: [
         .macOS(.v26)
     ],
     products: [
-        .executable(name: "BDMenuPlayer", targets: ["BDMenuPlayer"])
+        .executable(name: "Iris", targets: ["Iris"])
     ],
     targets: [
         .target(
@@ -55,14 +55,14 @@ let package = Package(
             linkerSettings: [.unsafeFlags(["-L\(assRoot)/lib", "-Xlinker", "-rpath", "-Xlinker", "\(assRoot)/lib", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]), .linkedLibrary("ass")]
         ),
         .executableTarget(
-            name: "BDMenuPlayer",
+            name: "Iris",
             dependencies: ["CBlurayBridge", "CVLCBridge", "CASSBridge"],
-            path: "Sources/BDMenuPlayer"
+            path: "Sources/Iris"
         ),
         .testTarget(
-            name: "BDMenuPlayerTests",
-            dependencies: ["BDMenuPlayer", "CBlurayBridge", "CVLCBridge", "CASSBridge"],
-            path: "Tests/BDMenuPlayerTests"
+            name: "IrisTests",
+            dependencies: ["Iris", "CBlurayBridge", "CVLCBridge", "CASSBridge"],
+            path: "Tests/IrisTests"
         )
     ]
 )

@@ -26,7 +26,7 @@ VLC 已有 ASS 插件，但本次原生外挂接口试验记录了时间戳转�
 
 静态事件在开始/结束边界更新；`\t`、移动、渐变、卡拉 OK 和滚动效果按媒体帧率更新，最高 60 帧/秒。libass 变化检测避免重复上传不变图像。字形缓存上限 10,000 项，位图缓存 32 MiB；窗口变化时重新绘制，暂停时停止定时渲染。
 
-字幕库：`~/Library/Application Support/BDMenuPlayer/SubtitleLibrary/`。
+字幕库：`~/Library/Application Support/Iris/SubtitleLibrary/`。
 
 - `Originals/`：长期保存原字幕，内容哈希去重。
 - `Fonts/`：长期保存用户导入字体，内容哈希去重。
@@ -53,13 +53,13 @@ VLC 已有 ASS 插件，但本次原生外挂接口试验记录了时间戳转�
 
 构建：安装 libbluray、FreeType、HarfBuzz、FriBidi；运行 `scripts/setup-vlc.sh`、`scripts/setup-ass.sh`、`scripts/build-app.sh`。libass 和 PCRE2 从官方固定版本与固定 SHA-256 源码私有构建，最低 macOS 26，不降级或重写系统 Homebrew 动态库。
 
-测试：`swift test`。设置 `BD_MENU_PLAYER_TEST_DISC` 与 `BD_MENU_PLAYER_TEST_SUBTITLE` 启用真实光盘及字幕验证。测试覆盖时间字段和编码保留、ASS/SSA/SRT、特效绘图与颜色、动画、静态缓存、暂停、取消、导出失败回退、错误标题竞态、库重载、去重、版本保护、不同版次指纹及确认关联。
+测试：`swift test`。设置 `IRIS_TEST_DISC` 与 `IRIS_TEST_SUBTITLE` 启用真实光盘及字幕验证。测试覆盖时间字段和编码保留、ASS/SSA/SRT、特效绘图与颜色、动画、静态缓存、暂停、取消、导出失败回退、错误标题竞态、库重载、去重、版本保护、不同版次指纹及确认关联。
 
 现有 29 项测试均已执行：28 项通过，1 项因当前光盘不缺解密后端而不适用。包括真实光盘菜单/解密测试，以及最终源码的 25 项字幕测试。真实 3,927 条双语字幕准备约 0.12 秒；4K 画幅 120 次渲染调用仅 5 次位图变化，平均约 0.35 毫秒/次（开发构建、字幕层测试，不等于整机 CPU 增量）。
 
 实际页面检查覆盖光盘启动、正片、自动恢复、字幕库、时间校准、另存副本、缺失字体提示、清除与重新使用。两份真实字幕均完整保留 3,927 条事件；导出副本的全部开始/结束时间延后 12 秒，其他内容一致，库中原件与源文件逐字节一致。最终安装版本的实际画面已确认只有一组外挂中日双语字幕，没有重复盘内 SPU；清除并从库重新使用后，进度和暂停状态不变。保存关联后重启进入正片能恢复副本且时间差为零。
 
-最终应用安装在 `/Applications/BDMenuPlayer.app`（0.4.0，build 6）；旧版保存在项目 `.build/installed-backups/`。自包含包的 13 个可执行文件/动态库全部通过依赖与最低系统版本检查，结构边界及签名检查通过。安装到本机不等于已发布 GitHub Release。
+最终应用安装在 `/Applications/Iris.app`（0.4.0，build 6）；旧版保存在项目 `.build/installed-backups/`。自包含包的 13 个可执行文件/动态库全部通过依赖与最低系统版本检查，结构边界及签名检查通过。安装到本机不等于已发布 GitHub Release。
 
 ## 尚未覆盖的边界
 

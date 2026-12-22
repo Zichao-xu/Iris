@@ -39,9 +39,22 @@ struct SubtitleLibrarySnapshot: Sendable {
 }
 
 enum SubtitleStorage {
-    static var root: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "BDMenuPlayer/SubtitleLibrary", directoryHint: .isDirectory)
+    static let root: URL = {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return adoptLegacyLibrary(
+            from: support.appending(path: "BDMenuPlayer/SubtitleLibrary", directoryHint: .isDirectory),
+            to: support.appending(path: "Iris/SubtitleLibrary", directoryHint: .isDirectory)
+        )
+    }()
+    /// The app was called BD Menu Player through 0.4.0. Copies that library once
+    /// and leaves the original, so going back to the old app loses nothing.
+    static func adoptLegacyLibrary(from legacy: URL, to current: URL) -> URL {
+        let files = FileManager.default
+        if !files.fileExists(atPath: current.path), files.fileExists(atPath: legacy.path) {
+            try? files.createDirectory(at: current.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? files.copyItem(at: legacy, to: current)
+        }
+        return current
     }
     static var fonts: URL { root.appending(path: "Fonts", directoryHint: .isDirectory) }
     static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }

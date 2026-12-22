@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import BDMenuPlayer
+@testable import Iris
 
 private actor TestRenderer: SubtitleRendering {
     var delay: Duration = .zero
@@ -25,7 +25,7 @@ private actor TestRenderer: SubtitleRendering {
 final class SubtitleSessionTests: XCTestCase {
     private let fixture = Data("1\n00:00:02,000 --> 00:00:06,000\n你好\n".utf8)
     private func root() throws -> URL {
-        let directory=FileManager.default.temporaryDirectory.appending(path:"BDMenuSession-"+UUID().uuidString)
+        let directory=FileManager.default.temporaryDirectory.appending(path:"Iris-"+UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         addTeardownBlock { try? FileManager.default.removeItem(at:directory) }
         return directory

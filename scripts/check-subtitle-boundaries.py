@@ -3,7 +3,7 @@
 from pathlib import Path
 import re
 root = Path(__file__).resolve().parents[1]
-source = root / 'Sources/BDMenuPlayer'
+source = root / 'Sources/Iris'
 failures = []
 for path in source.rglob('*.swift'):
     text = path.read_text()

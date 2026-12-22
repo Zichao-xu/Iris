@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct BDMenuPlayerApp: App {
+struct IrisApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {

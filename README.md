@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="Resources/AppIcon.png" width="180" alt="BD Menu Player icon">
+  <img src="Resources/AppIcon.png" width="180" alt="Iris icon">
 </p>
 
-<h1 align="center">BD Menu Player</h1>
+<h1 align="center">Iris</h1>
 
 <p align="center">
   <strong>A native Apple Silicon Blu-ray player that keeps the disc menu.</strong>
@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zichao-xu/BDMenuPlayer/releases/latest">下载</a> ·
+  <a href="https://github.com/Zichao-xu/Iris/releases/latest">下载</a> ·
   <a href="#功能">功能</a> ·
   <a href="#快捷键">快捷键</a> ·
   <a href="#构建">构建</a> ·
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zichao-xu/BDMenuPlayer/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/Zichao-xu/BDMenuPlayer?display_name=tag&style=flat-square"></a>
+  <a href="https://github.com/Zichao-xu/Iris/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/Zichao-xu/Iris?display_name=tag&style=flat-square"></a>
   <img alt="macOS 26+" src="https://img.shields.io/badge/macOS-26%2B-111111?style=flat-square&logo=apple">
   <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-native-111111?style=flat-square&logo=apple">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-3da639?style=flat-square"></a>
@@ -30,7 +30,7 @@
 
 ---
 
-<p align="center"><img src="docs/showcase.png" width="100%" alt="BD Menu Player playing a Blu-ray disc"></p>
+<p align="center"><img src="docs/showcase.png" width="100%" alt="Iris playing a Blu-ray disc"></p>
 
 <p align="center"><sub>Original Blu-ray menu playback with bilingual external subtitles.</sub></p>
 
@@ -52,7 +52,7 @@
 - 自动发现用户自行安装的 MakeMKV/libmmbd 解密后端
 
 > [!IMPORTANT]
-> BD Menu Player 不包含密钥、解密组件、影片、字幕或任何光盘内容。
+> Iris 不包含密钥、解密组件、影片、字幕或任何光盘内容。
 > 加密光盘需要用户合法安装并激活兼容后端。
 
 ## 快捷键
@@ -84,8 +84,8 @@
 
 ## 下载
 
-从 [Releases](https://github.com/Zichao-xu/BDMenuPlayer/releases/latest)
-下载 `BDMenuPlayer-v<版本>-arm64.zip`，解压后运行应用。libbluray 已打包进
+从 [Releases](https://github.com/Zichao-xu/Iris/releases/latest)
+下载 `Iris-v<版本>-arm64.zip`，解压后运行应用。libbluray 已打包进
 应用，无需再装 Homebrew。
 
 这是未经 Apple 公证的早期预览版。首次启动时，macOS 可能要求你在
@@ -97,13 +97,13 @@
 ## 构建
 
 ```sh
-git clone https://github.com/Zichao-xu/BDMenuPlayer.git
-cd BDMenuPlayer
+git clone https://github.com/Zichao-xu/Iris.git
+cd Iris
 brew install libbluray freetype harfbuzz fribidi
 scripts/setup-ass.sh
 scripts/setup-vlc.sh
 scripts/build-app.sh
-open .build/BDMenuPlayer.app
+open .build/Iris.app
 ```
 
 `setup-vlc.sh` 会从 VideoLAN 下载官方 Apple Silicon VLC 3.0.23 运行时。
@@ -119,7 +119,7 @@ swift test
 物理光盘集成测试默认跳过。要启用它们，可设置：
 
 ```sh
-export BD_MENU_PLAYER_TEST_DISC="/Volumes/your-disc"
+export IRIS_TEST_DISC="/Volumes/your-disc"
 ```
 
 ## 架构
@@ -159,7 +159,7 @@ export BD_MENU_PLAYER_TEST_DISC="/Volumes/your-disc"
 
 ## 字幕模块维护
 
-字幕库保存在 `~/Library/Application Support/BDMenuPlayer/SubtitleLibrary/`。
+字幕库保存在 `~/Library/Application Support/Iris/SubtitleLibrary/`。
 原字幕与字体为长期资源，`Prepared/` 是可重新生成的 UTF-8/格式转换缓存，最多保留 100 项。
 “清除”移除当前播放内容的关联，不删除库中原字幕。导入的字体仅供本软件使用。
 ASS/SSA 导出保留原编码与所有非时间字段；提前后时间小于零时拒绝导出，以免截断台词或改变特效起点。

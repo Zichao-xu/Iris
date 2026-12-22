@@ -11,6 +11,7 @@ enum DiscFingerprint {
             .filter { $0.lowercased().hasSuffix(".mpls") }.sorted()
         guard !names.isEmpty else { throw SubtitleDocument.Failure.unreadable }
         var hasher = SHA256()
+        // Keeps the old app name on purpose: changing it orphans every saved subtitle match.
         hasher.update(data: Data("BDMenuPlayer-disc-v1\0".utf8))
         for relative in ["index.bdmv", "MovieObject.bdmv"] + names.map({ "PLAYLIST/" + $0 }) {
             let url = base.appending(path: relative)

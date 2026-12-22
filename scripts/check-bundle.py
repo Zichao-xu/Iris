@@ -11,6 +11,9 @@ for file in files:
     deps = '\n'.join(subprocess.check_output(['otool','-L',str(file)],text=True).splitlines()[1:])
     if '/opt/homebrew/' in deps or '/Users/' in deps:
         failures.append(f'{file.name}: unbundled local dependency')
+    for name in re.findall(r'@rpath/(\S+)', deps):
+        if not any((app/'Contents'/folder/name).exists() for folder in ('Frameworks','Resources/VLC/lib')):
+            failures.append(f'{file.name}: {name} is missing from the bundle')
     commands = subprocess.check_output(['otool','-l',str(file)],text=True)
     matches = re.findall(r'\b(?:minos|version)\s+(\d+\.\d+(?:\.\d+)?)', commands)
     # Only version declarations immediately following build/min-version load

@@ -9,6 +9,8 @@ struct PlaybackFailure: Equatable, Sendable {
         /// MakeMKV is installed but could not unlock the disc (expired beta key,
         /// unknown disc, …).
         case decryptionBackendInactive
+        /// MakeMKV is installed but Gatekeeper blocks it (quarantined download).
+        case decryptionBackendBlocked
         case openFailed
     }
 
@@ -16,8 +18,15 @@ struct PlaybackFailure: Equatable, Sendable {
     let title: String
     let detail: String
 
-    static func decryption(backendInstalled: Bool) -> PlaybackFailure {
-        backendInstalled
+    static var decryption: PlaybackFailure {
+        if BackendLocator.isMakeMKVQuarantined {
+            return PlaybackFailure(
+                kind: .decryptionBackendBlocked,
+                title: "MakeMKV 被 macOS 拦截",
+                detail: "MakeMKV 官方安装包没有经过 Apple 公证，从浏览器下载后会带着隔离标记，macOS 因此拒绝运行它(“Apple 无法验证 MakeMKV”)。点“允许 MakeMKV”移除隔离标记即可，效果等同于在“隐私与安全性”里点“仍要打开”。"
+            )
+        }
+        return BackendLocator.makeMKVLibrary != nil
             ? PlaybackFailure(
                 kind: .decryptionBackendInactive,
                 title: "MakeMKV 无法解密这张光盘",
@@ -26,7 +35,7 @@ struct PlaybackFailure: Equatable, Sendable {
             : PlaybackFailure(
                 kind: .decryptionBackendMissing,
                 title: "需要 AACS 解密后端",
-                detail: "这张光盘使用 AACS 加密。请安装并激活 MakeMKV(BD Menu Player 会自动发现它),然后点“重新检测”。"
+                detail: "这张光盘使用 AACS 加密。请安装并激活 MakeMKV(Iris 会自动发现它),然后点“重新检测”。"
             )
     }
 }
@@ -118,7 +127,7 @@ final class PlaybackController: ObservableObject {
         if disc.info.needsDecryptionBackend {
             isPlaying = false
             isSessionActive = false
-            failure = .decryption(backendInstalled: BackendLocator.makeMKVLibrary != nil)
+            failure = .decryption
             status = failure?.title ?? ""
             return
         }
@@ -340,7 +349,7 @@ final class PlaybackController: ObservableObject {
         currentTimeMilliseconds = 0
         currentDurationMilliseconds = 0
         if log.localizedCaseInsensitiveContains("AACS") || log.localizedCaseInsensitiveContains("BD+") {
-            failure = .decryption(backendInstalled: BackendLocator.makeMKVLibrary != nil)
+            failure = .decryption
         } else {
             failure = PlaybackFailure(
                 kind: .openFailed,
@@ -365,7 +374,7 @@ final class PlaybackController: ObservableObject {
                 return bundled
             }
         }
-        if let configured = ProcessInfo.processInfo.environment["BD_MENU_PLAYER_VLC_ROOT"],
+        if let configured = ProcessInfo.processInfo.environment["IRIS_VLC_ROOT"],
            !configured.isEmpty {
             return URL(fileURLWithPath: configured)
         }

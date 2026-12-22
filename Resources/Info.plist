@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>BD Menu Player</string>
+	<string>Iris</string>
 	<key>CFBundleExecutable</key>
-	<string>BDMenuPlayer</string>
+	<string>Iris</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>org.bdmenuplayer.BDMenuPlayer</string>
+	<string>io.github.zichao-xu.iris</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>BD Menu Player</string>
+	<string>Iris</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -29,6 +29,6 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>BD Menu Player needs access to mounted Blu-ray volumes for playback.</string>
+	<string>Iris needs access to mounted Blu-ray volumes for playback.</string>
 </dict>
 </plist>
