@@ -30,9 +30,7 @@
 
 ---
 
-<p align="center"><img src="docs/showcase.png" width="100%" alt="Iris playing a Blu-ray disc"></p>
-
-<p align="center"><sub>Original Blu-ray menu playback with bilingual external subtitles.</sub></p>
+<p align="center"><img src="docs/showcase.png" width="100%" alt="Iris on macOS with Japanese and Chinese subtitles"></p>
 
 <p align="center"><img src="docs/iphone-preview.png" width="100%" alt="Iris on iPhone with a Blu-ray disc menu"></p>
 
