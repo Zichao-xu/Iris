@@ -30,9 +30,9 @@
 
 ---
 
-<p align="center"><img src="docs/showcase.png" width="100%" alt="Iris on macOS with Japanese and Chinese subtitles"></p>
-
 <p align="center"><img src="docs/iphone-menu.png" width="100%" alt="Iris on iPhone with a Blu-ray disc menu"></p>
+
+<p align="center"><img src="docs/showcase.png" width="100%" alt="Iris on macOS with Japanese and Chinese subtitles"></p>
 
 ## 功能
 
