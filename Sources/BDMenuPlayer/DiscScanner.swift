@@ -17,7 +17,7 @@ enum DiscScanner {
             let values = try? volumeURL.resourceValues(forKeys: Set(keys))
             let volumeName = values?.volumeName ?? volumeURL.lastPathComponent
             let info = DiscTechnicalInfo.inspect(path: volumeURL, fallbackName: volumeName)
-            return DiscVolume(id: volumeURL, mountURL: volumeURL, volumeName: volumeName, info: info)
+            return DiscVolume(id: volumeURL, mountURL: volumeURL, fingerprint: try? DiscFingerprint.identify(at: volumeURL), volumeName: volumeName, info: info)
         }
         .sorted { $0.info.displayName.localizedStandardCompare($1.info.displayName) == .orderedAscending }
     }

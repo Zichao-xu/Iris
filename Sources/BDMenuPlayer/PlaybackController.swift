@@ -2,126 +2,6 @@ import AppKit
 import CVLCBridge
 import Foundation
 
-private actor VLCCommandActor {
-    private var bridge: OpaquePointer?
-
-    init(pluginPath: String) {
-        bridge = pluginPath.withCString { vlcbridge_create($0) }
-    }
-
-    isolated deinit {
-        if let bridge { vlcbridge_destroy(bridge) }
-    }
-
-    func isReady() -> Bool { bridge != nil }
-
-    func bridgeAddress() -> UInt? {
-        bridge.map { UInt(bitPattern: $0) }
-    }
-
-    func play(discPath: String, subtitleURI: String?) -> (result: Int32, error: String?) {
-        guard let bridge else { return (-1, "Unable to initialize ARM64 libVLC") }
-        let result = discPath.withCString { path in
-            if let subtitleURI {
-                return subtitleURI.withCString { vlcbridge_play_bluray(bridge, path, $0) }
-            }
-            return vlcbridge_play_bluray(bridge, path, nil)
-        }
-        return (result, error(fallback: "Playback failed"))
-    }
-
-    func addSubtitle(uri: String) -> (result: Int32, error: String?) {
-        guard let bridge else { return (-1, "Unable to initialize ARM64 libVLC") }
-        let result = uri.withCString { vlcbridge_add_subtitle(bridge, $0) }
-        return (result, error(fallback: "Subtitle loading failed"))
-    }
-
-    func stop() {
-        guard let bridge else { return }
-        vlcbridge_stop(bridge)
-    }
-
-    func togglePause() {
-        guard let bridge else { return }
-        vlcbridge_toggle_pause(bridge)
-    }
-
-    func navigate(_ navigation: Int) {
-        guard let bridge else { return }
-        let value: VLCBridgeNavigation = switch navigation {
-        case 1: VLCBridgeNavigateUp
-        case 2: VLCBridgeNavigateDown
-        case 3: VLCBridgeNavigateLeft
-        case 4: VLCBridgeNavigateRight
-        case 5: VLCBridgeNavigatePopup
-        default: VLCBridgeNavigateActivate
-        }
-        vlcbridge_navigate(bridge, value)
-    }
-
-    func playerState() -> Int32 {
-        guard let bridge else { return 7 }
-        return vlcbridge_player_state(bridge)
-    }
-
-    func hasVideoOutput() -> Bool {
-        guard let bridge else { return false }
-        return vlcbridge_has_video_output(bridge) != 0
-    }
-
-    func playbackTimeMilliseconds() -> Int64 {
-        guard let bridge else { return -1 }
-        return vlcbridge_player_time(bridge)
-    }
-
-    func playbackLengthMilliseconds() -> Int64 {
-        guard let bridge else { return -1 }
-        return vlcbridge_player_length(bridge)
-    }
-
-    func setPlaybackTime(milliseconds: Int64) {
-        guard let bridge else { return }
-        vlcbridge_set_player_time(bridge, milliseconds)
-    }
-
-    func previousChapter() {
-        guard let bridge else { return }
-        vlcbridge_previous_chapter(bridge)
-    }
-
-    func nextChapter() {
-        guard let bridge else { return }
-        vlcbridge_next_chapter(bridge)
-    }
-
-    func audioState() -> (volume: Int32, muted: Bool) {
-        guard let bridge else { return (100, false) }
-        return (vlcbridge_audio_volume(bridge), vlcbridge_audio_muted(bridge) != 0)
-    }
-
-    func setVolume(_ volume: Int32) {
-        guard let bridge else { return }
-        vlcbridge_set_audio_volume(bridge, volume)
-    }
-
-    func toggleMute() {
-        guard let bridge else { return }
-        vlcbridge_toggle_audio_mute(bridge)
-    }
-
-    func logErrors() -> String {
-        guard let bridge else { return "" }
-        var buffer = [CChar](repeating: 0, count: 1024)
-        vlcbridge_copy_log_errors(bridge, &buffer, buffer.count)
-        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-    }
-
-    private func error(fallback: String) -> String {
-        guard let bridge, let error = vlcbridge_last_error(bridge) else { return fallback }
-        return String(cString: error)
-    }
-}
-
 struct PlaybackFailure: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         /// The disc is AACS-encrypted and no working backend is installed.
@@ -162,10 +42,10 @@ final class PlaybackController: ObservableObject {
         case popup = 5
     }
 
-    @Published private(set) var status = "Initializing ARM64 playback…"
+    @Published private(set) var status = "正在初始化播放器…"
     @Published private(set) var isPlaying = false
     @Published private(set) var isSessionActive = false
-    @Published private(set) var subtitleLines: [SubtitleLine] = []
+    @Published private(set) var timeline = PlaybackSnapshot.idle
     @Published private(set) var isMainFeatureActive = false
     @Published private(set) var currentTimeMilliseconds: Int64 = 0
     @Published private(set) var currentDurationMilliseconds: Int64 = 0
@@ -175,17 +55,11 @@ final class PlaybackController: ObservableObject {
     @Published private(set) var failure: PlaybackFailure?
     /// The disc is opening and has not produced playback yet.
     @Published private(set) var isOpening = false
-    @Published private(set) var subtitleDelayMilliseconds: Int64 = 0
-    @Published private(set) var showsDelayToast = false
-    private var delayToastTask: Task<Void, Never>?
-
     private let commands: VLCCommandActor
     private let videoView: NSView
     private var stateMonitor: Task<Void, Never>?
-    private var subtitleTrack: SubtitleTrack?
     private var expectedMainDurationMilliseconds: Int64 = 0
     private var currentDisc: DiscVolume?
-    private var currentSubtitle: URL?
     private var lastPlayerState: Int32 = 0
 
     init() {
@@ -199,10 +73,10 @@ final class PlaybackController: ObservableObject {
             guard let self else { return }
             if await commands.isReady() {
                 self.status = hasDecryptionBackend
-                    ? "ARM64 libVLC + MakeMKV backend ready"
-                    : "ARM64 libVLC ready — AACS backend required"
+                    ? "播放器和解密后端已就绪"
+                    : "播放器已就绪，部分光盘需要解密后端"
             } else {
-                self.status = "Unable to initialize ARM64 libVLC"
+                self.status = "无法初始化播放器"
             }
         }
     }
@@ -233,10 +107,9 @@ final class PlaybackController: ObservableObject {
         }
     }
 
-    func play(disc: DiscVolume, subtitle: URL?) {
+    func play(disc: DiscVolume) {
         stateMonitor?.cancel()
         currentDisc = disc
-        currentSubtitle = subtitle
         failure = nil
 
         // libVLC cannot open an AACS disc without a backend and only reports
@@ -254,11 +127,9 @@ final class PlaybackController: ObservableObject {
         isPlaying = true
         isSessionActive = true
         isOpening = true
-        status = "Opening Blu-ray menu…"
-        subtitleTrack = nil
-        if let subtitle { loadSubtitle(subtitle) }
+        status = "正在打开光盘菜单…"
         expectedMainDurationMilliseconds = Int64(disc.info.mainDuration * 1000)
-        subtitleLines = []
+        timeline = .idle
         isMainFeatureActive = false
         currentTimeMilliseconds = 0
         currentDurationMilliseconds = 0
@@ -270,73 +141,18 @@ final class PlaybackController: ObservableObject {
             // Start the interactive disc first. Adding an ASS slave while the
             // Blu-ray menu demuxer and macOS vout are both initializing can
             // leave libVLC decoding behind a permanently black surface.
-            let outcome = await commands.play(discPath: discPath, subtitleURI: nil)
+            let outcome = await commands.play(discPath: discPath)
             guard let self else { return }
             // Some libbluray menu transitions return a non-zero play result
             // even though the media player continues opening and produces a
             // video output. Trust the state monitor instead of covering that
             // live output with the idle preview again.
             if outcome.result != 0 {
-                self.status = "Blu-ray menu is still opening…"
+                self.status = "正在打开光盘菜单…"
             }
             self.startStateMonitor()
         }
     }
-
-    func addSubtitle(_ subtitle: URL) {
-        currentSubtitle = subtitle
-        subtitleDelayMilliseconds = 0
-        loadSubtitle(subtitle)
-    }
-
-    /// Parsing a feature-length ASS takes long enough to stall the UI.
-    private func loadSubtitle(_ url: URL) {
-        Task { [weak self] in
-            let track = await Task.detached(priority: .userInitiated) { try? SubtitleTrack(url: url) }.value
-            guard let self, self.currentSubtitle == url else { return }
-            if let track, !track.cues.isEmpty {
-                self.subtitleTrack = track
-                self.status = "External subtitle loaded"
-            } else {
-                self.subtitleTrack = nil
-                self.status = "外挂字幕里没有可显示的台词"
-            }
-        }
-    }
-
-    /// Positive values show the subtitle later. Fixes subtitles timed against
-    /// an encode whose start differs from the disc's main feature.
-    func adjustSubtitleDelay(by milliseconds: Int64) {
-        guard subtitleTrack != nil else { return }
-        subtitleDelayMilliseconds += milliseconds
-        flashSubtitleDelay()
-    }
-
-    func resetSubtitleDelay() {
-        subtitleDelayMilliseconds = 0
-        flashSubtitleDelay()
-    }
-
-    private func flashSubtitleDelay() {
-        delayToastTask?.cancel()
-        showsDelayToast = true
-        delayToastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            self?.showsDelayToast = false
-        }
-    }
-
-    func clearSubtitle() {
-        currentSubtitle = nil
-        subtitleDelayMilliseconds = 0
-        subtitleTrack = nil
-        subtitleLines = []
-    }
-
-    var hasSubtitle: Bool { subtitleTrack != nil }
-    /// Frame aspect the subtitle was authored for, used to size the overlay.
-    var subtitleAspectRatio: Double { subtitleTrack?.aspectRatio ?? 16 / 9 }
 
     /// The disc that the current (or last failed) session belongs to.
     var activeDiscID: DiscVolume.ID? { currentDisc?.id }
@@ -347,11 +163,11 @@ final class PlaybackController: ObservableObject {
         isOpening = false
         isPlaying = false
         isSessionActive = false
-        subtitleLines = []
+        timeline = .idle
         isMainFeatureActive = false
         currentTimeMilliseconds = 0
         currentDurationMilliseconds = 0
-        status = "Stopped"
+        status = "已停止"
         let commands = self.commands
         Task { await commands.stop() }
     }
@@ -359,18 +175,27 @@ final class PlaybackController: ObservableObject {
     /// Clears a failed or finished session so the disc can be opened again.
     func dismissFailure() {
         failure = nil
-        status = "Ready"
+        status = "已就绪"
+    }
+
+    /// Caption visibility is a video-output setting, not a subtitle parser.
+    func setDiscCaptionsHidden(_ hidden: Bool) {
+        let commands = self.commands
+        Task { await commands.setDiscCaptionsHidden(hidden) }
     }
 
     func togglePause() {
         // Pausing an ended, stopped or failed player is a no-op in libVLC, so
         // the play button reopens the disc instead.
         if failure != nil || !isSessionActive || [0, 5, 6, 7].contains(lastPlayerState) {
-            if let currentDisc { play(disc: currentDisc, subtitle: currentSubtitle) }
+            if let currentDisc { play(disc: currentDisc) }
             return
         }
         isPlaying.toggle()
-        status = isPlaying ? "Playing…" : "Paused"
+        timeline = PlaybackSnapshot(timeMilliseconds: timeline.time(at: ProcessInfo.processInfo.systemUptime),
+            sampledAt: ProcessInfo.processInfo.systemUptime, isPlaying: isPlaying, isContent: timeline.isContent,
+            titleIndex: timeline.titleIndex, durationMilliseconds: timeline.durationMilliseconds, framesPerSecond: timeline.framesPerSecond)
+        status = isPlaying ? "正在播放…" : "已暂停"
         let commands = self.commands
         Task { await commands.togglePause() }
     }
@@ -390,6 +215,8 @@ final class PlaybackController: ObservableObject {
         let upper = max(Int64(0), currentDurationMilliseconds - 500)
         let target = min(upper, max(Int64(0), Int64(seconds * 1000)))
         currentTimeMilliseconds = target
+        timeline = PlaybackSnapshot(timeMilliseconds: target, sampledAt: ProcessInfo.processInfo.systemUptime,
+            isPlaying: isPlaying, isContent: isMainFeatureActive, titleIndex: timeline.titleIndex, durationMilliseconds: currentDurationMilliseconds)
         let commands = self.commands
         Task { await commands.setPlaybackTime(milliseconds: target) }
     }
@@ -453,9 +280,9 @@ final class PlaybackController: ObservableObject {
                 terminalPolls = (state == 5 || state == 6) ? terminalPolls + 1 : 0
                 switch state {
                 case 1:
-                    self.status = "Opening Blu-ray menu…"
+                    self.status = "正在打开光盘菜单…"
                 case 2:
-                    self.status = "Buffering Blu-ray menu…"
+                    self.status = "正在缓冲光盘菜单…"
                 case 3:
                     reachedPlayback = true
                     self.isOpening = false
@@ -468,22 +295,23 @@ final class PlaybackController: ObservableObject {
                     let audio = await commands.audioState()
                     self.volume = Double(audio.volume) / 100
                     self.isMuted = audio.muted
-                    if isMainFeature {
-                        self.status = self.subtitleTrack == nil
-                            ? "Playing main feature"
-                            : "Playing main feature · external subtitle enabled"
-                        let lines = self.subtitleTrack?.lines(at: self.currentTimeMilliseconds - self.subtitleDelayMilliseconds) ?? []
-                        if lines != self.subtitleLines { self.subtitleLines = lines }
-                    } else {
-                        self.status = "Playing original Blu-ray menu"
-                        self.subtitleLines = []
-                    }
+                    self.status = isMainFeature ? "正在播放正片" : "正在播放光盘菜单"
+                    let title = await commands.titleIndex()
+                    // Track metadata is stable within one title. Avoid rebuilding
+                    // its description array on every clock sample.
+                    let frameRate = self.timeline.titleIndex != title || self.timeline.durationMilliseconds != length
+                        ? await commands.frameRate() : self.timeline.framesPerSecond
+                    self.timeline = PlaybackSnapshot(timeMilliseconds: self.currentTimeMilliseconds,
+                        sampledAt: ProcessInfo.processInfo.systemUptime, isPlaying: true,
+                        isContent: isMainFeature, titleIndex: title, durationMilliseconds: length, framesPerSecond: frameRate)
                 case 4:
                     self.isPlaying = false
-                    self.status = "Paused"
+                    self.status = "已暂停"
+                    self.timeline = self.timeline.paused(at: await commands.playbackTimeMilliseconds())
                 case 5, 6:
                     self.isPlaying = false
                     self.isMainFeatureActive = false
+                    self.timeline = .idle
                     // Never reaching Playing means the input could not be
                     // opened at all; libVLC reports that as Ended, not Error.
                     if !reachedPlayback, terminalPolls >= 4 {
@@ -507,7 +335,7 @@ final class PlaybackController: ObservableObject {
         isOpening = false
         isPlaying = false
         isSessionActive = false
-        subtitleLines = []
+        timeline = .idle
         isMainFeatureActive = false
         currentTimeMilliseconds = 0
         currentDurationMilliseconds = 0
@@ -520,7 +348,7 @@ final class PlaybackController: ObservableObject {
                 detail: log.isEmpty ? "libVLC 未能打开这张光盘。" : log
             )
         }
-        status = failure?.title ?? "Playback failed"
+        status = failure?.title ?? "播放失败"
     }
 
     private func isMainFeature(lengthMilliseconds: Int64) -> Bool {

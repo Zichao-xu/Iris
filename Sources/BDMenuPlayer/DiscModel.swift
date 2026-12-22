@@ -89,6 +89,7 @@ struct DiscTechnicalInfo: Hashable, Sendable {
 struct DiscVolume: Identifiable, Hashable, Sendable {
     let id: URL
     let mountURL: URL
+    let fingerprint: String?
     let volumeName: String
     let info: DiscTechnicalInfo
 }

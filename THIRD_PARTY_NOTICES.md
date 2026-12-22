@@ -19,8 +19,8 @@ plugins. No modified VideoLAN binaries are distributed by this project.
 - License: LGPL-2.1-or-later
 - Source: [VideoLAN libbluray repository](https://code.videolan.org/videolan/libbluray)
 
-libbluray is a build and runtime prerequisite installed separately through
-Homebrew. It is not included in the source repository or release archive.
+libbluray and its runtime dependencies are bundled in the release archive.
+They are installed through Homebrew only for local builds.
 
 ## MakeMKV / libmmbd
 
@@ -30,3 +30,22 @@ Homebrew. It is not included in the source repository or release archive.
 MakeMKV is optional and user-installed. It is detected at runtime for discs
 that require an AACS or BD+ backend. It is never bundled or redistributed by
 this project.
+
+## libass and text shaping dependencies
+
+- libass 0.17.5: [upstream](https://github.com/libass/libass), ISC license.
+  Built from the pinned official source with a macOS 26 deployment target and
+  the CoreText font provider; `libass-LICENSE.txt` is included in the app.
+- FreeType: [upstream](https://freetype.org/), FreeType License (FTL).
+- HarfBuzz: [upstream](https://github.com/harfbuzz/harfbuzz), MIT-style license.
+- FriBidi: [upstream](https://github.com/fribidi/fribidi), LGPL-2.1-or-later.
+- Transitive dependencies bundled in this build include libpng (libpng
+  license), GLib (LGPL-2.1-or-later), PCRE2 (BSD-3-Clause), libintl/gettext
+  (LGPL-2.1-or-later), Fontconfig (MIT-style), Graphite2 (LGPL/GPL/MPL tri-license)
+  and libudfread (LGPL-2.1-or-later). Available package license files are copied
+  to `ThirdPartyLicenses/` in the app resources. PCRE2 10.49 is rebuilt privately
+  with a macOS 26 deployment target; the system Homebrew library is not rewritten.
+  System CoreText/Core Animation frameworks are not bundled.
+
+No fonts are included in the repository or release. User-imported fonts retain
+ their original licenses and are not installed system-wide.

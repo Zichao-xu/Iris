@@ -11,51 +11,51 @@ struct BDMenuPlayerApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)
         .commands {
-            CommandMenu("Playback") {
-                Button("Play/Pause") { model.playback.togglePause() }
+            CommandMenu("播放") {
+                Button("播放/暂停") { model.playback.togglePause() }
                     .keyboardShortcut(.space, modifiers: [])
-                Button("Back 10 Seconds") { model.playback.seek(by: -10) }
+                Button("后退 10 秒") { model.playback.seek(by: -10) }
                     .keyboardShortcut("j", modifiers: [])
-                Button("Forward 10 Seconds") { model.playback.seek(by: 10) }
+                Button("前进 10 秒") { model.playback.seek(by: 10) }
                     .keyboardShortcut("l", modifiers: [])
-                Button("Mute") { model.playback.toggleMute() }
+                Button("静音") { model.playback.toggleMute() }
                     .keyboardShortcut("m", modifiers: [])
-                Button("Blu-ray Popup Menu") { model.playback.navigate(.popup) }
+                Button("打开光盘菜单") { model.playback.navigate(.popup) }
                     .keyboardShortcut("p", modifiers: [])
-                Button("Close Blu-ray Menu") { model.playback.navigate(.popup) }
+                Button("关闭光盘菜单") { model.playback.navigate(.popup) }
                     .keyboardShortcut(.delete, modifiers: [])
-                Button("Menu Up") { model.playback.navigate(.up) }
+                Button("菜单向上") { model.playback.navigate(.up) }
                     .keyboardShortcut(.upArrow, modifiers: [])
-                Button("Menu Down") { model.playback.navigate(.down) }
+                Button("菜单向下") { model.playback.navigate(.down) }
                     .keyboardShortcut(.downArrow, modifiers: [])
-                Button("Menu Left / Back 10 Seconds") { model.playback.leftArrowAction() }
+                Button("菜单向左/后退 10 秒") { model.playback.leftArrowAction() }
                     .keyboardShortcut(.leftArrow, modifiers: [])
-                Button("Menu Right / Forward 10 Seconds") { model.playback.rightArrowAction() }
+                Button("菜单向右/前进 10 秒") { model.playback.rightArrowAction() }
                     .keyboardShortcut(.rightArrow, modifiers: [])
-                Button("Activate Menu Item") { model.playback.navigate(.activate) }
+                Button("确认菜单项目") { model.playback.navigate(.activate) }
                     .keyboardShortcut(.return, modifiers: [])
                 Divider()
-                Button("Subtitle Earlier 0.5s") { model.playback.adjustSubtitleDelay(by: -500) }
+                Button("字幕提前 0.5 秒") { model.subtitles.adjustDelay(by: -500) }
                     .keyboardShortcut("g", modifiers: [])
-                Button("Subtitle Later 0.5s") { model.playback.adjustSubtitleDelay(by: 500) }
+                Button("字幕延后 0.5 秒") { model.subtitles.adjustDelay(by: 500) }
                     .keyboardShortcut("h", modifiers: [])
-                Button("Subtitle Earlier 5s") { model.playback.adjustSubtitleDelay(by: -5_000) }
+                Button("字幕提前 5 秒") { model.subtitles.adjustDelay(by: -5_000) }
                     .keyboardShortcut("g", modifiers: [.shift])
-                Button("Subtitle Later 5s") { model.playback.adjustSubtitleDelay(by: 5_000) }
+                Button("字幕延后 5 秒") { model.subtitles.adjustDelay(by: 5_000) }
                     .keyboardShortcut("h", modifiers: [.shift])
                 Divider()
-                Button("Previous Chapter") { model.playback.previousChapter() }
+                Button("上一章") { model.playback.previousChapter() }
                     .keyboardShortcut(.pageUp, modifiers: [])
-                Button("Next Chapter") { model.playback.nextChapter() }
+                Button("下一章") { model.playback.nextChapter() }
                     .keyboardShortcut(.pageDown, modifiers: [])
-                Button("Stop") { model.playback.stop() }
+                Button("停止") { model.playback.stop() }
                     .keyboardShortcut(".", modifiers: [.command])
                 Divider()
-                Button("Toggle Full Screen") { model.playback.toggleFullScreen() }
+                Button("切换全屏") { model.playback.toggleFullScreen() }
                     .keyboardShortcut("f", modifiers: [])
             }
             CommandGroup(after: .importExport) {
-                Button("Choose External Subtitle…") {
+                Button("选择外挂字幕…") {
                     model.chooseSubtitle()
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])

@@ -18,6 +18,9 @@ struct ContentView: View {
         .overlay(alignment: .top) { WindowDragStrip() }
         .ignoresSafeArea()
         .frame(minWidth: 640, minHeight: 360)
+        .sheet(item: $model.pendingMerge) { request in
+            SubtitleMergeView(request: request, subtitles: model.subtitles)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
             model.playback.didEnterFullScreen()
         }
@@ -63,6 +66,7 @@ private struct WindowDragStrip: View {
 private struct PlayerSurfaceView: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var playback: PlaybackController
+    @ObservedObject private var subtitles: SubtitleSession
     let disc: DiscVolume
 
     @State private var showsControls = false
@@ -72,6 +76,7 @@ private struct PlayerSurfaceView: View {
     init(model: AppModel, disc: DiscVolume) {
         self.model = model
         self.playback = model.playback
+        self.subtitles = model.subtitles
         self.disc = disc
     }
 
@@ -108,27 +113,21 @@ private struct PlayerSurfaceView: View {
                 ProgressView().controlSize(.large).allowsHitTesting(false)
             }
 
-            if !playback.subtitleLines.isEmpty {
-                SubtitleOverlay(lines: playback.subtitleLines, aspectRatio: playback.subtitleAspectRatio)
-                    .allowsHitTesting(false)
-            }
-
-            if playback.showsDelayToast {
-                Text(delayText(playback.subtitleDelayMilliseconds))
+            SubtitleCanvas(subtitles: subtitles).allowsHitTesting(false)
+            if subtitles.showsDelayToast {
+                Text(subtitles.delayDescription)
                     .font(.headline.monospacedDigit())
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
                     .glassEffect(.regular, in: .capsule)
                     .frame(maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 40)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+                    .padding(.top, 40).allowsHitTesting(false)
             }
 
             if playback.isSessionActive, showsControls {
                 PlayerControlsBar(
                     model: model,
                     playback: playback,
+                    subtitles: subtitles,
                     disc: disc,
                     onPinnedChanged: { pinned in
                         controlsPinned = pinned
@@ -174,67 +173,10 @@ private struct PlayerSurfaceView: View {
     }
 }
 
-/// Draws external subtitle lines inside the picture area the subtitle was
-/// authored for, at the size its styles specify.
-private struct SubtitleOverlay: View {
-    let lines: [SubtitleLine]
-    let aspectRatio: Double
-
-    /// Blu-ray video is a 16:9 frame; scope films are letterboxed inside it.
-    private static let discAspect = 16.0 / 9.0
-
-    var body: some View {
-        GeometryReader { proxy in
-            let frame = pictureFrame(in: proxy.size)
-            ZStack {
-                stack(.top, in: frame)
-                stack(.bottom, in: frame)
-            }
-            .frame(width: frame.width, height: frame.height)
-            .position(x: frame.midX, y: frame.midY)
-        }
-    }
-
-    private func stack(_ placement: SubtitleLine.Placement, in frame: CGRect) -> some View {
-        // Lines earlier in stacking order sit closer to the edge.
-        let group = lines.filter { $0.placement == placement }
-        let ordered = placement == .bottom ? Array(group.reversed()) : group
-        return VStack(spacing: frame.height * 0.008) {
-            if placement == .bottom { Spacer(minLength: 0) }
-            ForEach(Array(ordered.enumerated()), id: \.offset) { _, line in
-                Text(line.text)
-                    .font(.system(size: max(12, line.relativeSize * frame.height), weight: .semibold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(line.column == 1 ? .leading : line.column == 3 ? .trailing : .center)
-                    .shadow(color: .black, radius: 0, x: 1.5, y: 1.5)
-                    .shadow(color: .black, radius: 0, x: -1.5, y: -1.5)
-                    .shadow(color: .black, radius: 0, x: 1.5, y: -1.5)
-                    .shadow(color: .black, radius: 0, x: -1.5, y: 1.5)
-                    .shadow(color: .black.opacity(0.6), radius: 4)
-                    .frame(maxWidth: .infinity, alignment: line.column == 1 ? .leading : line.column == 3 ? .trailing : .center)
-            }
-            if placement == .top { Spacer(minLength: 0) }
-        }
-        .padding(.horizontal, frame.width * 0.04)
-        .padding(.vertical, frame.height * 0.035)
-    }
-
-    private func pictureFrame(in size: CGSize) -> CGRect {
-        let video = fit(Self.discAspect, in: CGRect(origin: .zero, size: size))
-        return fit(aspectRatio, in: video)
-    }
-
-    private func fit(_ aspect: Double, in rect: CGRect) -> CGRect {
-        guard rect.width > 0, rect.height > 0, aspect > 0 else { return rect }
-        var size = CGSize(width: rect.width, height: rect.width / aspect)
-        if size.height > rect.height { size = CGSize(width: rect.height * aspect, height: rect.height) }
-        return CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
-    }
-}
-
 private struct PlayerControlsBar: View {
     @ObservedObject var model: AppModel
     @ObservedObject var playback: PlaybackController
+    @ObservedObject var subtitles: SubtitleSession
     let disc: DiscVolume
     let onPinnedChanged: (Bool) -> Void
 
@@ -295,8 +237,8 @@ private struct PlayerControlsBar: View {
                         .padding(12)
                     }
                 barButton(
-                    playback.hasSubtitle ? "captions.bubble.fill" : "captions.bubble",
-                    playback.hasSubtitle ? "更换外挂字幕 · ⇧⌘O" : "选择外挂字幕 · ⇧⌘O",
+                    subtitles.hasSubtitle ? "captions.bubble.fill" : "captions.bubble",
+                    subtitles.hasSubtitle ? "更换外挂字幕 · ⇧⌘O" : "选择外挂字幕 · ⇧⌘O",
                     action: model.chooseSubtitle
                 )
                 barButton("info.circle", "光盘信息") { showsInfo.toggle() }
@@ -358,7 +300,7 @@ private struct DiscInfoView: View {
             }
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
                 row("标题", "\(disc.info.titleCount) 个 · \(disc.info.hdmvTitleCount) HDMV · \(disc.info.bdjTitleCount) BD-J")
-                row("菜单", [disc.info.hasFirstPlay ? "First Play" : nil, disc.info.hasTopMenu ? "Top Menu" : nil]
+                row("菜单", [disc.info.hasFirstPlay ? "首次播放" : nil, disc.info.hasTopMenu ? "主菜单" : nil]
                     .compactMap { $0 }.joined(separator: " · "))
                 row("AACS", disc.info.usesAACS ? (disc.info.aacsReady ? "已解密" : "缺少解密后端") : "未使用")
                 row("BD+", disc.info.usesBDPlus ? (disc.info.bdplusReady ? "已解密" : "缺少解密后端") : "未使用")
@@ -367,33 +309,7 @@ private struct DiscInfoView: View {
             }
             .font(.callout)
             Divider()
-            HStack {
-                Text(model.externalSubtitleLabel ?? "无外挂字幕")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                if model.externalSubtitle != nil { Button("清除") { model.clearSubtitle() } }
-                Button("选择…") { model.chooseSubtitle() }
-            }
-            if model.externalSubtitle != nil {
-                HStack {
-                    Text("字幕延迟").foregroundStyle(.secondary)
-                    Text(delayText(model.playback.subtitleDelayMilliseconds)).monospacedDigit()
-                    Spacer()
-                    Button("−5s") { model.playback.adjustSubtitleDelay(by: -5_000) }
-                    Button("−0.5") { model.playback.adjustSubtitleDelay(by: -500) }
-                    Button("+0.5") { model.playback.adjustSubtitleDelay(by: 500) }
-                    Button("+5s") { model.playback.adjustSubtitleDelay(by: 5_000) }
-                    Button("归零") { model.playback.resetSubtitleDelay() }
-                }
-                .controlSize(.small)
-                Text("字幕和画面对不上时调这里，或按 G / H（加 ⇧ 每次 5 秒）。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if let error = model.subtitleError {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-            }
+            SubtitleSettingsView(model: model, subtitles: model.subtitles)
             Divider()
             HStack {
                 Text(model.playback.status).foregroundStyle(.secondary).font(.caption)
@@ -528,9 +444,4 @@ private struct PlaybackBlockerView: View {
         .foregroundStyle(.primary)
         .padding(28)
     }
-}
-
-private func delayText(_ milliseconds: Int64) -> String {
-    let seconds = Double(milliseconds) / 1000
-    return seconds == 0 ? "字幕延迟 0s" : String(format: "字幕延迟 %+.1fs", seconds)
 }

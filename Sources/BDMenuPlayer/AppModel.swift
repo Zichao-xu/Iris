@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Combine
 import UniformTypeIdentifiers
 
 @MainActor
@@ -12,11 +13,12 @@ final class AppModel: ObservableObject {
             autoPlayIfReady()
         }
     }
-    @Published private(set) var externalSubtitle: URL?
-    @Published private(set) var externalSubtitleLabel: String?
-    @Published private(set) var subtitleError: String?
     @Published private(set) var isScanning = false
     let playback = PlaybackController()
+    let subtitles = SubtitleSession()
+    @Published var pendingMerge: SubtitleMergeRequest?
+    private var timelineObservation: AnyCancellable?
+    private var captionObservation: AnyCancellable?
     private var scanTask: Task<Void, Never>?
     private var volumeObservers: [NSObjectProtocol] = []
     /// Discs that already started on their own, so Stop is not undone by a rescan.
@@ -28,6 +30,13 @@ final class AppModel: ObservableObject {
     }
 
     init() {
+        timelineObservation = playback.$timeline.sink { [weak self] clock in
+            guard let self else { return }
+            self.subtitles.updateClock(clock, disc: self.selectedDisc)
+        }
+        captionObservation = subtitles.$asset.combineLatest(playback.$timeline).sink { [weak self] asset, clock in
+            self?.playback.setDiscCaptionsHidden(asset != nil && clock.isContent)
+        }
         refreshDiscs()
         observeVolumes()
     }
@@ -71,33 +80,45 @@ final class AppModel: ObservableObject {
     }
 
     func chooseSubtitle() {
-        guard let selectedDisc else { return }
+        guard selectedDisc != nil, !subtitles.isBusy else { return }
         let panel = NSOpenPanel()
-        panel.title = "Choose an external subtitle"
-        panel.prompt = "Use Subtitle"
-        panel.allowedContentTypes = [.init(filenameExtension: "srt")!, .init(filenameExtension: "ass")!, .init(filenameExtension: "ssa")!]
+        panel.title = "选择外挂字幕"
+        panel.prompt = "使用字幕"
+        panel.allowedContentTypes = ["srt", "ass", "ssa"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return }
-        do {
-            externalSubtitle = try SubtitleComposer.compose(urls: panel.urls, for: selectedDisc.info)
-            externalSubtitleLabel = panel.urls.count > 1
-                ? panel.urls.map { $0.deletingPathExtension().lastPathComponent }.joined(separator: " + ")
-                : panel.urls[0].lastPathComponent
-            subtitleError = nil
-            if playback.isSessionActive, let externalSubtitle {
-                playback.addSubtitle(externalSubtitle)
-            }
-        } catch {
-            subtitleError = error.localizedDescription
+        let urls = panel.urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        if urls.count == 1, let url = urls.first { subtitles.importSubtitle(url: url) }
+        else if let disc = selectedDisc {
+            pendingMerge = SubtitleMergeRequest(urls: urls,
+                offsets: SubtitleComposer.suggestedOffsets(fileCount: urls.count, disc: disc.info))
         }
     }
 
-    func clearSubtitle() {
-        externalSubtitle = nil
-        externalSubtitleLabel = nil
-        subtitleError = nil
-        playback.clearSubtitle()
+    func exportSubtitle() {
+        guard let asset = subtitles.asset, !subtitles.isBusy else { return }
+        let panel = NSSavePanel()
+        panel.title = "另存校准字幕并使用"
+        panel.prompt = "另存并使用"
+        panel.allowedContentTypes = [UTType(filenameExtension: asset.format.rawValue)].compactMap { $0 }
+        let name = (asset.name as NSString).deletingPathExtension
+        let seconds = abs(Double(subtitles.delayMilliseconds))/1000
+        let suffix = subtitles.delayMilliseconds == 0 ? "校准" : String(format: "%@%.2f秒", subtitles.delayMilliseconds > 0 ? "延后" : "提前", seconds)
+        panel.nameFieldStringValue = "\(name)_\(suffix).\(asset.format.rawValue)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        subtitles.exportAndUse(to: url)
+    }
+
+    func chooseFonts() {
+        guard !subtitles.isBusy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "导入字幕配套字体"
+        panel.prompt = "导入字体"
+        panel.allowedContentTypes = ["ttf", "otf", "ttc"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        subtitles.importFonts(urls: panel.urls)
     }
 
     /// Re-reads the discs after the user installs or activates a backend.
@@ -129,6 +150,6 @@ final class AppModel: ObservableObject {
 
     func playSelectedDisc() {
         guard let selectedDisc else { return }
-        playback.play(disc: selectedDisc, subtitle: externalSubtitle)
+        playback.play(disc: selectedDisc)
     }
 }

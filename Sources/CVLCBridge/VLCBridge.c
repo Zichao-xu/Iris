@@ -15,6 +15,7 @@ struct VLCBridge {
     char error[512];
     pthread_mutex_t log_lock;
     char log_errors[1024];
+    int saved_spu;
 };
 
 // libVLC reports why an input could not be opened (missing AACS library,
@@ -51,6 +52,7 @@ VLCBridge *vlcbridge_create(const char *plugin_path) {
         return NULL;
     }
     pthread_mutex_init(&bridge->log_lock, NULL);
+    bridge->saved_spu = -1;
 
     if (plugin_path && plugin_path[0]) {
         setenv("VLC_PLUGIN_PATH", plugin_path, 1);
@@ -105,12 +107,13 @@ void vlcbridge_set_video_view(VLCBridge *bridge, void *nsview) {
     libvlc_video_set_key_input(bridge->player, true);
 }
 
-int vlcbridge_play_bluray(VLCBridge *bridge, const char *disc_path, const char *subtitle_uri) {
+int vlcbridge_play_bluray(VLCBridge *bridge, const char *disc_path) {
     if (!bridge || !bridge->instance || !bridge->player || !disc_path) {
         return -1;
     }
 
     libvlc_media_player_stop(bridge->player);
+    bridge->saved_spu = -1;
     if (bridge->media) {
         libvlc_media_release(bridge->media);
         bridge->media = NULL;
@@ -136,39 +139,11 @@ int vlcbridge_play_bluray(VLCBridge *bridge, const char *disc_path, const char *
     }
 
     libvlc_media_add_option(bridge->media, ":bluray-menu");
-    if (subtitle_uri && subtitle_uri[0]) {
-        if (libvlc_media_slaves_add(
-            bridge->media,
-            libvlc_media_slave_type_subtitle,
-            4,
-            subtitle_uri
-        ) != 0) {
-            set_error(bridge, "Unable to attach external subtitle");
-            return -1;
-        }
-    }
-
     libvlc_media_player_set_media(bridge->player, bridge->media);
 
     int status = libvlc_media_player_play(bridge->player);
     if (status != 0) {
         set_error(bridge, "Blu-ray playback failed");
-    }
-    return status;
-}
-
-int vlcbridge_add_subtitle(VLCBridge *bridge, const char *subtitle_uri) {
-    if (!bridge || !bridge->player || !subtitle_uri) {
-        return -1;
-    }
-    int status = libvlc_media_player_add_slave(
-        bridge->player,
-        libvlc_media_slave_type_subtitle,
-        subtitle_uri,
-        true
-    );
-    if (status != 0) {
-        set_error(bridge, "Unable to load external subtitle");
     }
     return status;
 }
@@ -229,6 +204,26 @@ int64_t vlcbridge_player_length(const VLCBridge *bridge) {
     return libvlc_media_player_get_length(bridge->player);
 }
 
+double vlcbridge_player_frame_rate(const VLCBridge *bridge) {
+    if (!bridge || !bridge->media) return 24.0;
+    libvlc_media_track_t **tracks = NULL;
+    unsigned count = libvlc_media_tracks_get(bridge->media, &tracks);
+    double fps = 24.0;
+    for (unsigned i=0;i<count;i++) {
+        if (tracks[i]->i_type == libvlc_track_video && tracks[i]->video && tracks[i]->video->i_frame_rate_den) {
+            double candidate = (double)tracks[i]->video->i_frame_rate_num / tracks[i]->video->i_frame_rate_den;
+            if (candidate >= 1 && candidate <= 120) fps = candidate;
+            break;
+        }
+    }
+    libvlc_media_tracks_release(tracks, count);
+    return fps;
+}
+
+int vlcbridge_player_title(const VLCBridge *bridge) {
+    return bridge && bridge->player ? libvlc_media_player_get_title(bridge->player) : -1;
+}
+
 void vlcbridge_set_player_time(VLCBridge *bridge, int64_t milliseconds) {
     if (bridge && bridge->player) {
         libvlc_media_player_set_time(bridge->player, milliseconds);
@@ -264,6 +259,26 @@ int vlcbridge_audio_muted(const VLCBridge *bridge) {
 void vlcbridge_toggle_audio_mute(VLCBridge *bridge) {
     if (bridge && bridge->player) {
         libvlc_audio_toggle_mute(bridge->player);
+    }
+}
+
+// Native disc captions are independent from HDMV menu overlay channels.
+// Demux transitions can select a new SPU, so re-check while suppression is on.
+void vlcbridge_set_disc_captions_hidden(VLCBridge *bridge, int hidden) {
+    if (!bridge || !bridge->player) return;
+    if (hidden) {
+        int current = libvlc_video_get_spu(bridge->player);
+        if (current >= 0) {
+            bridge->saved_spu = current;
+            libvlc_video_set_spu(bridge->player, -1);
+        }
+    } else if (bridge->saved_spu >= 0) {
+        libvlc_track_description_t *tracks = libvlc_video_get_spu_description(bridge->player);
+        for (libvlc_track_description_t *track = tracks; track; track = track->p_next) {
+            if (track->i_id == bridge->saved_spu) { libvlc_video_set_spu(bridge->player, track->i_id); break; }
+        }
+        libvlc_track_description_list_release(tracks);
+        bridge->saved_spu = -1;
     }
 }
 

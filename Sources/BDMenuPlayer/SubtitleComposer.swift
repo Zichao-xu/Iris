@@ -1,222 +1,98 @@
 import Foundation
 
-enum SubtitleComposerError: LocalizedError {
-    case unsupportedMultipleFiles
-    case unreadable(URL)
-    case missingEvents(URL)
-
-    var errorDescription: String? {
-        switch self {
-        case .unsupportedMultipleFiles:
-            "Multiple-file merging currently supports ASS subtitles only."
-        case .unreadable(let url):
-            "Unable to read \(url.lastPathComponent)."
-        case .missingEvents(let url):
-            "No ASS events were found in \(url.lastPathComponent)."
-        }
-    }
-}
-
+/// Merges only explicitly confirmed timelines. No font rewriting or silent
+/// duration-based episode joins. Single files bypass this operation entirely.
 enum SubtitleComposer {
-    private struct ASSDocument {
-        var scriptInfo: [String]
-        var styleFormat: String
-        var styles: [(name: String, line: String)]
-        var eventFormat: String
-        var events: [String]
-    }
-
-    static func compose(urls: [URL], for disc: DiscTechnicalInfo) throws -> URL {
-        let sortedURLs = urls.sorted {
-            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
-        }
-        guard !sortedURLs.isEmpty else { throw SubtitleComposerError.unsupportedMultipleFiles }
-
-        if sortedURLs.count == 1, sortedURLs[0].pathExtension.lowercased() != "ass" {
-            return sortedURLs[0]
-        }
-        guard sortedURLs.allSatisfy({ $0.pathExtension.lowercased() == "ass" }) else {
-            throw SubtitleComposerError.unsupportedMultipleFiles
-        }
-
-        let documents = try sortedURLs.map(parseASS)
-        let offsets = timelineOffsets(fileCount: documents.count, disc: disc)
-
-        var styleNames = Set<String>()
-        var mergedStyles: [String] = []
-        for document in documents {
-            for style in document.styles where styleNames.insert(style.name).inserted {
-                mergedStyles.append(style.line)
+    enum Failure: LocalizedError {
+        case incompatible, offsets, styleConflict, attachmentConflict
+        var errorDescription: String? {
+            switch self {
+            case .incompatible: "多文件合并需要相同格式、画幅、渲染设置和样式字段的 ASS/SSA 字幕。可以分别加载这些文件。"
+            case .offsets: "请确认每份字幕在光盘中的开始时间，第一份从 0 秒开始。"
+            case .styleConflict: "字幕包含同名但不同的样式，无法无损合并。请先统一样式或分别加载。"
+            case .attachmentConflict: "字幕含有不同的字体或图像附件，请分别加载，避免丢失特效资源。"
             }
         }
-
-        var mergedEvents: [String] = []
-        for (index, document) in documents.enumerated() {
-            mergedEvents.append(contentsOf: document.events.map { shiftEvent($0, by: offsets[index]) })
-        }
-
-        let first = documents[0]
-        let output = (["\u{FEFF}[Script Info]"] + first.scriptInfo + [
-            "",
-            "[V4+ Styles]",
-            first.styleFormat,
-        ] + mergedStyles + [
-            "",
-            "[Events]",
-            first.eventFormat,
-        ] + mergedEvents).joined(separator: "\n") + "\n"
-
-        let cacheRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: "BDMenuPlayer/Generated Subtitles", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
-        let episodeNames = sortedURLs.compactMap(episodeNumber).joined(separator: "+")
-        let suffix = episodeNames.isEmpty ? "merged" : episodeNames
-        let outputURL = cacheRoot.appending(path: "BDMenuPlayer \(suffix) bilingual.ass")
-        try output.write(to: outputURL, atomically: true, encoding: .utf8)
-        return outputURL
     }
 
-    static func timelineOffsets(fileCount: Int, disc: DiscTechnicalInfo) -> [TimeInterval] {
-        guard fileCount > 1 else { return [0] }
-        let usableChapters = disc.mainChapterStarts.filter { $0 > 1 && $0 < disc.mainDuration - 1 }
+    static func merge(urls: [URL], offsetsMilliseconds: [Int64]) throws -> (Data, SubtitleDocument.Format) {
+        guard urls.count > 1, urls.count == offsetsMilliseconds.count, offsetsMilliseconds.first == 0,
+              zip(offsetsMilliseconds, offsetsMilliseconds.dropFirst()).allSatisfy({ $0 <= $1 }) else { throw Failure.offsets }
+        let sources = try urls.map(SubtitleDocument.init(url:))
+        guard let first = sources.first, first.format != .srt, sources.allSatisfy({ $0.format == first.format }) else { throw Failure.incompatible }
+        let shifted = try zip(sources, offsetsMilliseconds).map { document, offset in
+            try SubtitleDocument(data: document.shifted(by: offset), extension: document.format.rawValue).text
+        }
+        let parts = shifted.map(sections)
+        let styleKey = first.format == .ssa ? "[v4 styles]" : "[v4+ styles]"
+        let firstParts = parts[0]
+        func format(_ lines: [String]?) -> String? { lines?.first { $0.lowercased().hasPrefix("format:") } }
+        func renderingProperties(_ lines: [String]?) -> [String: String] {
+            let keys: Set<String> = ["scripttype", "playresx", "playresy", "layoutresx", "layoutresy", "wrapstyle", "scaledborderandshadow", "collisions", "timer", "ycbcr matrix", "playdepth"]
+            var properties: [String: String] = [:]
+            for line in lines ?? [] {
+                let pair = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+                guard pair.count == 2 else { continue }
+                let key = pair[0].trimmingCharacters(in: .whitespaces).lowercased()
+                if keys.contains(key) { properties[key] = pair[1].trimmingCharacters(in: .whitespaces) }
+            }
+            return properties
+        }
+        for part in parts.dropFirst() {
+            guard format(part[styleKey]) == format(firstParts[styleKey]),
+                  format(part["[events]"]) == format(firstParts["[events]"]),
+                  renderingProperties(part["[script info]"]) == renderingProperties(firstParts["[script info]"]) else { throw Failure.incompatible }
+            for key in ["[fonts]", "[graphics]"] where part[key] != nil && part[key] != firstParts[key] { throw Failure.attachmentConflict }
+        }
+        let styleFields = (format(firstParts[styleKey]) ?? "").dropFirst(7).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        guard let nameIndex = styleFields.firstIndex(of: "name") else { throw Failure.incompatible }
+        var styles: [String: String] = [:], styleOrder: [String] = [], events: [String] = []
+        for part in parts {
+            for line in part[styleKey] ?? [] where line.hasPrefix("Style:") {
+                let fields = line.dropFirst(6).split(separator: ",", omittingEmptySubsequences: false)
+                guard fields.count > nameIndex else { throw Failure.incompatible }
+                let name = fields[nameIndex].trimmingCharacters(in: .whitespaces)
+                if let previous = styles[name], previous != line { throw Failure.styleConflict }
+                if styles[name] == nil { styles[name] = line; styleOrder.append(name) }
+            }
+            events += (part["[events]"] ?? []).filter { !$0.lowercased().hasPrefix("format:") }
+        }
+        // Use the original first document as the skeleton, retaining all other
+        // sections including encoded fonts, graphics and editor metadata.
+        var lines: [String] = [], section = "", emittedStyles = false, emittedEvents = false
+        for line in shifted[0].components(separatedBy: "\n") {
+            let clean = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.hasPrefix("[") { section = clean.lowercased(); lines.append(line); continue }
+            if section == styleKey {
+                if !emittedStyles {
+                    lines += [format(firstParts[styleKey]) ?? ""] + styleOrder.compactMap { styles[$0] }
+                    emittedStyles = true
+                }
+            } else if section == "[events]" {
+                if !emittedEvents { lines += [format(firstParts["[events]"]) ?? ""] + events; emittedEvents = true }
+            } else { lines.append(line) }
+        }
+        guard emittedEvents else { throw SubtitleDocument.Failure.noEvents }
+        let data = Data(lines.joined(separator: "\n").utf8)
+        _ = try SubtitleDocument(data: data, extension: first.format.rawValue)
+        return (data, first.format)
+    }
+
+    static func suggestedOffsets(fileCount: Int, disc: DiscTechnicalInfo) -> [Int64] {
+        let chapters = disc.mainChapterStarts.filter { $0 > 1 && $0 < disc.mainDuration - 1 }
         return (0..<fileCount).map { index in
             guard index > 0, disc.mainDuration > 0 else { return 0 }
             let target = disc.mainDuration * Double(index) / Double(fileCount)
-            return usableChapters.min(by: { abs($0 - target) < abs($1 - target) }) ?? target
+            return Int64(((chapters.min(by: { abs($0 - target) < abs($1 - target) }) ?? target) * 1000).rounded())
         }
     }
-
-    private static func parseASS(_ url: URL) throws -> ASSDocument {
-        guard var text = try? String(contentsOf: url, encoding: .utf8) else {
-            throw SubtitleComposerError.unreadable(url)
-        }
-        text = text.replacingOccurrences(of: "\r\n", with: "\n")
-        if text.first == "\u{FEFF}" { text.removeFirst() }
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-
-        var aliases: [String: String] = [:]
-        for line in lines where line.hasPrefix("; Font Subset: ") {
-            let mapping = String(line.dropFirst("; Font Subset: ".count)).components(separatedBy: " - ")
-            if mapping.count == 2 {
-                aliases[mapping[0]] = fallbackFont(for: mapping[1])
-            }
-        }
-
-        var section = ""
-        var scriptInfo: [String] = []
-        var styleFormat = "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding"
-        var styles: [(String, String)] = []
-        var eventFormat = "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
-        var events: [String] = []
-
-        for line in lines {
-            if line.hasPrefix("[") {
-                section = line
-                continue
-            }
-            switch section {
-            case "[Script Info]":
-                if !line.hasPrefix("; Font Subset:") && !line.hasPrefix("; Processed by AssFontSubset") {
-                    scriptInfo.append(line)
-                }
-            case "[V4+ Styles]":
-                if line.hasPrefix("Format:") {
-                    styleFormat = line
-                } else if line.hasPrefix("Style:") {
-                    let normalized = normalizeFonts(in: line, aliases: aliases)
-                    let name = normalized.dropFirst("Style:".count).split(separator: ",", maxSplits: 1)[0]
-                        .trimmingCharacters(in: .whitespaces)
-                    styles.append((name, normalized))
-                }
-            case "[Events]":
-                if line.hasPrefix("Format:") {
-                    eventFormat = line
-                } else if !line.isEmpty {
-                    events.append(normalizeFonts(in: line, aliases: aliases))
-                }
-            default:
-                break
-            }
-        }
-        guard !events.isEmpty else { throw SubtitleComposerError.missingEvents(url) }
-        return ASSDocument(
-            scriptInfo: scriptInfo,
-            styleFormat: styleFormat,
-            styles: styles,
-            eventFormat: eventFormat,
-            events: events
-        )
-    }
-
-    private static func normalizeFonts(in line: String, aliases: [String: String]) -> String {
-        var result = line
-        for (alias, fallback) in aliases {
-            result = result.replacingOccurrences(of: alias, with: fallback)
-        }
-        let directFallbacks = [
-            "A-OTF UD Shin Go Pr6N DB": "Hiragino Sans",
-            "FOT-Seurat ProN B": "Hiragino Sans",
-            "HYQiHei 65S": "PingFang TC",
-            "HYQiHei 85S": "PingFang TC",
-            "HYQiHei 45S": "PingFang TC",
-            "FZYaSong-DB-GBK": "Songti TC",
-            "FZYaSong-B-GBK": "Songti TC",
-            "DFGHSMincho-W7": "Hiragino Mincho ProN",
-            "DFHanziPenW5-A": "HanziPen TC",
-            "DFHanziPenW3-A": "HanziPen TC",
-            "FZLanTingYuan-B-GBK": "Yuanti TC",
-            "FZLanTingYuan-EB-GBK": "Yuanti TC",
-            "FZLanTingYuan-DB-GBK": "Yuanti TC",
-            "FZLanTingYuan-R-GBK": "Yuanti TC",
-            "FZXiaoBiaoSong-B05": "Songti TC",
-            "FZYingBiKaiShu-S15": "Kaiti TC",
-            "DFHannotateW7-A": "Hannotate TC",
-            "Zpix": "PingFang TC",
-        ]
-        for (font, fallback) in directFallbacks {
-            result = result.replacingOccurrences(of: font, with: fallback)
+    private static func sections(_ text: String) -> [String: [String]] {
+        var result: [String: [String]] = [:], section = ""
+        for line in text.components(separatedBy: "\n") {
+            let clean = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.hasPrefix("[") { section = clean.lowercased(); result[section] = [] }
+            else { result[section, default: []].append(line.trimmingCharacters(in: .newlines)) }
         }
         return result
-    }
-
-    private static func fallbackFont(for original: String) -> String {
-        normalizeFonts(in: original, aliases: [:]) == original ? "PingFang TC" : normalizeFonts(in: original, aliases: [:])
-    }
-
-    private static func shiftEvent(_ line: String, by offset: TimeInterval) -> String {
-        guard offset != 0 else { return line }
-        var fields = line.split(separator: ",", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
-        guard fields.count == 4,
-              let start = parseTime(fields[1]),
-              let end = parseTime(fields[2]) else { return line }
-        fields[1] = formatTime(start + offset)
-        fields[2] = formatTime(end + offset)
-        return fields.joined(separator: ",")
-    }
-
-    private static func parseTime(_ value: String) -> TimeInterval? {
-        let parts = value.split(separator: ":")
-        guard parts.count == 3,
-              let hours = Double(parts[0]),
-              let minutes = Double(parts[1]),
-              let seconds = Double(parts[2]) else { return nil }
-        return hours * 3_600 + minutes * 60 + seconds
-    }
-
-    private static func formatTime(_ value: TimeInterval) -> String {
-        let centiseconds = Int((value * 100).rounded())
-        let hours = centiseconds / 360_000
-        let minutes = (centiseconds / 6_000) % 60
-        let seconds = (centiseconds / 100) % 60
-        let fraction = centiseconds % 100
-        return String(format: "%d:%02d:%02d.%02d", hours, minutes, seconds, fraction)
-    }
-
-    private static func episodeNumber(_ url: URL) -> String? {
-        let name = url.deletingPathExtension().lastPathComponent
-        guard let match = name.range(of: #"(?<!\d)(\d{2})(?!\d)"#, options: .regularExpression) else {
-            return nil
-        }
-        return String(name[match])
     }
 }

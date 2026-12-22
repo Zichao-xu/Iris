@@ -6,6 +6,8 @@ import Foundation
 let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 let vlcRoot = packageRoot + "/Dependencies/VLC"
 
+let assRoot = packageRoot + "/Dependencies/ASS"
+
 let package = Package(
     name: "BDMenuPlayer",
     platforms: [
@@ -45,14 +47,21 @@ let package = Package(
                 .linkedLibrary("vlc")
             ]
         ),
+        .target(
+            name: "CASSBridge",
+            path: "Sources/CASSBridge",
+            publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-I\(assRoot)/include"])],
+            linkerSettings: [.unsafeFlags(["-L\(assRoot)/lib", "-Xlinker", "-rpath", "-Xlinker", "\(assRoot)/lib", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]), .linkedLibrary("ass")]
+        ),
         .executableTarget(
             name: "BDMenuPlayer",
-            dependencies: ["CBlurayBridge", "CVLCBridge"],
+            dependencies: ["CBlurayBridge", "CVLCBridge", "CASSBridge"],
             path: "Sources/BDMenuPlayer"
         ),
         .testTarget(
             name: "BDMenuPlayerTests",
-            dependencies: ["BDMenuPlayer", "CBlurayBridge", "CVLCBridge"],
+            dependencies: ["BDMenuPlayer", "CBlurayBridge", "CVLCBridge", "CASSBridge"],
             path: "Tests/BDMenuPlayerTests"
         )
     ]

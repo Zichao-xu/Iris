@@ -39,8 +39,10 @@
 - 读取已挂载的 Blu-ray，识别 First Play、Top Menu、HDMV 与 BD-J 能力
 - 使用原始 HDMV 菜单，而不是把光盘降级成普通视频文件
 - 通过 LibVLC 与 VideoToolbox 在 Apple Silicon 上进行硬件辅助播放
-- 支持 ASS、SSA、SRT 外挂字幕与双语字幕叠加显示，按字幕字号、上下位置及画幅比例排版
-- 支持外挂字幕延迟调整，字幕异步加载以减少界面卡顿
+- 使用 libass 渲染 ASS/SSA 的原始样式、定位、矢量绘图、动画与卡拉 OK；SRT 也通过同一字幕层显示
+- 字幕和配套字体保存在本地字幕库中；用户确认并保存后，按光盘版本与实际播放标题恢复校准
+- 即时调整字幕时间差，支持“保存校准”和“另存并使用”；保存副本保留原始特效、附件和编码
+- 字幕后台准备，静态台词复用位图，动态特效按播放帧率刷新（最高 60 帧/秒）；不复制视频画面
 - 可将两集字幕按光盘主片章节边界自动衔接
 - 窗口只显示画面；单行 Liquid Glass 控制栏随鼠标出现、静止 2 秒或移出窗口即隐藏，光标与窗口按钮一并隐藏
 - 插入光盘自动进入菜单；光盘信息与外挂字幕收在控制栏的 ⓘ 弹窗中
@@ -97,7 +99,8 @@
 ```sh
 git clone https://github.com/Zichao-xu/BDMenuPlayer.git
 cd BDMenuPlayer
-brew install libbluray
+brew install libbluray freetype harfbuzz fribidi
+scripts/setup-ass.sh
 scripts/setup-vlc.sh
 scripts/build-app.sh
 open .build/BDMenuPlayer.app
@@ -125,12 +128,16 @@ export BD_MENU_PLAYER_TEST_DISC="/Volumes/your-disc"
 |---|---|
 | SwiftUI + AppKit | 界面、全屏、输入和视频宿主视图 |
 | LibVLC | 解码、菜单导航、音频与视频输出 |
+| libass + CoreText + Core Animation | 完整字幕渲染、字体解析及透明字幕层 |
+| 本地字幕库 | 字幕与字体资源、内容去重、确认过的光盘关联及校准值 |
 | libbluray | 光盘结构、标题、章节及菜单能力探测 |
 | MakeMKV / libmmbd | 用户可选安装的 AACS / BD+ 运行时后端 |
 
 ## 当前限制
 
-- ASS/SSA 字幕暂不完整还原字体、颜色、特效与精确定位
+- 字体缺失时会临时替代并提示；还原特效字幕需导入配套字体。HDR 字幕色彩尚未验证。
+- 多文件合并需用户确认每份字幕的开始位置；相互冲突的样式、字体附件或不同画幅会拒绝合并。
+- 自动匹配只使用已确认的光盘指纹与播放标题；文件名相似仅作为手动选择候选。
 - BD-J 菜单取决于 VLC/libbluray 的 Java 运行环境，尚未完整验证
 - Release 为临时签名，尚未加入 Developer ID 公证流程
 - 目前只发布 Apple Silicon 构建
@@ -149,3 +156,12 @@ export BD_MENU_PLAYER_TEST_DISC="/Volumes/your-disc"
 
 感谢 [VideoLAN](https://www.videolan.org/) 的 VLC 与 libbluray 项目，以及
 所有帮助测试不同光盘、字幕和 macOS 版本的贡献者。
+
+## 字幕模块维护
+
+字幕库保存在 `~/Library/Application Support/BDMenuPlayer/SubtitleLibrary/`。
+原字幕与字体为长期资源，`Prepared/` 是可重新生成的 UTF-8/格式转换缓存，最多保留 100 项。
+“清除”移除当前播放内容的关联，不删除库中原字幕。导入的字体仅供本软件使用。
+ASS/SSA 导出保留原编码与所有非时间字段；提前后时间小于零时拒绝导出，以免截断台词或改变特效起点。
+
+结构边界与验证方式见 [字幕架构](docs/subtitle-architecture.md)。
