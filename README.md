@@ -11,9 +11,10 @@
 
 <p align="center">
   <a href="https://github.com/Zichao-xu/Iris/releases/latest">Download for Mac</a> ·
-  <a href="https://github.com/Zichao-xu/Iris/releases/tag/ios-v0.1.0">iOS beta</a> ·
+  <a href="https://github.com/Zichao-xu/Iris/releases/tag/ios-v0.1.0">iOS (IPA)</a> ·
   <a href="docs/macos.md">Mac guide</a> ·
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="README.ja.md">日本語</a>
 </p>
 
 <p align="center">
@@ -29,6 +30,6 @@
 
 - **Disc menus** — Pick an episode, jump to a chapter, or browse extras from the original HDMV menu.
 - **NAS playback** — Open Blu-ray folders on your phone directly over WebDAV.
-- **Subtitles** — Load bilingual SRT, ASS, or SSA files and adjust timing as you watch.
+- **Subtitles on Mac** — Load bilingual SRT, ASS, or SSA files and adjust timing as you watch.
 
 [Build from source](docs/macos.md#build-from-source) · [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)

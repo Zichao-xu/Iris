@@ -11,9 +11,10 @@
 
 <p align="center">
   <a href="https://github.com/Zichao-xu/Iris/releases/latest">下载 Mac 版</a> ·
-  <a href="https://github.com/Zichao-xu/Iris/releases/tag/ios-v0.1.0">iOS 测试版</a> ·
+  <a href="https://github.com/Zichao-xu/Iris/releases/tag/ios-v0.1.0">iOS（IPA）</a> ·
   <a href="docs/macos.md">Mac 使用指南（英文）</a> ·
-  <a href="README.md">English</a>
+  <a href="README.md">English</a> ·
+  <a href="README.ja.md">日本語</a>
 </p>
 
 <p align="center">
@@ -29,6 +30,6 @@
 
 - **原盘菜单**　在原始 HDMV 菜单里选集、跳章、看花絮。
 - **直连 NAS**　手机通过 WebDAV 直接打开 NAS 上的蓝光原盘目录。
-- **外挂字幕**　载入 SRT、ASS 或 SSA 双语字幕，边看边调整时间差。
+- **Mac 外挂字幕**　载入 SRT、ASS 或 SSA 双语字幕，边看边调整时间差。
 
 [从源码构建](docs/macos.md#build-from-source) · [参与贡献](CONTRIBUTING.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
