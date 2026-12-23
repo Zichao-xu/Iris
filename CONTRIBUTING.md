@@ -4,10 +4,8 @@ Issues and pull requests are welcome.
 
 Before submitting a change:
 
-1. Install the prerequisites described in the README.
-2. Run `scripts/setup-vlc.sh` once.
-3. Run `swift test`.
-4. Build the application with `scripts/build-app.sh`.
+1. Follow the [Mac build instructions](docs/macos.md#build-from-source) to set up dependencies and build Iris.
+2. Run `swift test`.
 
 Do not commit disc images, decrypted media, subtitles, MakeMKV components,
 VLC binaries, build products, or personally identifying paths. Integration
