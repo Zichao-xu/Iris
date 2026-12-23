@@ -6,6 +6,7 @@ import QuartzCore
 @MainActor public final class MPVEngine: PlaybackEngine {
     private let metalLayer = VideoLayer()
     public var layer: CALayer { metalLayer }
+    public let canvasSize: CGSize
     public private(set) var generation: UInt32 = 0
     private let mpv: OpaquePointer
     private var session: DiscSession?     // mpv keeps only a pointer to it
@@ -14,20 +15,29 @@ import QuartzCore
     public private(set) var hasFailed = false
     private var tracks = (audio: -1, subtitle: -1)
     private var stopped = false
+    private var external: URL?
+    private var prepared: URL?
+    private var wrapping: Task<Void, Never>?
+    private var loadedSubtitle: URL?
+    public var externalSubtitleActive: Bool { ready && loadedSubtitle != nil }
+    private var subtitleDelay = 0.0
+    private var ready = false
+    private var subtitleEm: Double?
+    private var subtitleInset = 0.0
 
     /// `headless` decodes without a screen or speakers, for checks. IRIS_LOG in the environment turns the log on.
-    /// `screen` is in pixels, either way up. The picture is drawn once at the largest 16:9 size it holds
-    /// and the layer scales it: mpv reads its canvas size only when the video changes, not on rotation.
+    /// Keep the full landscape width for text. mpv fits the picture inside
+    /// this fixed canvas and the layer scales it on rotation.
     public init(screen: CGSize = CGSize(width: 1920, height: 1080), headless: Bool = false, log: Bool = ProcessInfo.processInfo.environment["IRIS_LOG"] != nil) {
+        let long = max(screen.width, screen.height), short = min(screen.width, screen.height)
+        canvasSize = CGSize(width: long.rounded(), height: min(short, long * 9 / 16).rounded())
         mpv = mpv_create()
         if log { mpv_request_log_messages(mpv, headless ? "warn" : "v") }
         func set(_ name: String, _ value: String) { mpv_set_option_string(mpv, name, value) }
         if headless {
             set("vo", "null"); set("ao", "null")
         } else {
-            let long = max(screen.width, screen.height), short = min(screen.width, screen.height)
-            let width = min(long, short * 16 / 9)
-            metalLayer.drawableSize = CGSize(width: width.rounded(), height: (width * 9 / 16).rounded())
+            metalLayer.drawableSize = canvasSize
             var layer = Int64(Int(bitPattern: Unmanaged.passUnretained(metalLayer).toOpaque()))
             mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &layer)
             set("vo", "gpu-next"); set("gpu-api", "vulkan"); set("gpu-context", "moltenvk")
@@ -100,6 +110,7 @@ import QuartzCore
         guard !stopped else { return }
         pump()
         if replace || self.generation == 0 || flag("idle-active") || flag("eof-reached") {
+            ready = false
             self.generation = generation
             pending = 0
             command("loadfile", "iris://\(generation)", "replace")
@@ -114,13 +125,82 @@ import QuartzCore
     public func seek(to seconds: Double) { command("seek", String(seconds), "absolute") }
     public var videoSize: CGSize { CGSize(width: double("dwidth"), height: double("dheight")) }
     public var statistics: [String: String] {
-        Dictionary(uniqueKeysWithValues: ["hwdec-current", "video-codec", "audio-codec-name", "frame-drop-count", "decoder-frame-drop-count", "estimated-vf-fps", "avsync"].map { ($0, string($0)) })
+        Dictionary(uniqueKeysWithValues: ["sid", "sub-delay", "sub-start", "sub-end", "hwdec-current", "video-codec", "audio-codec-name", "frame-drop-count", "decoder-frame-drop-count", "estimated-vf-fps", "avsync"].map { ($0, string($0)) })
     }
     public func setPaused(_ paused: Bool) { mpv_set_property_string(mpv, "pause", paused ? "yes" : "no") }
-    public func setTracks(audio: Int, subtitle: Int) { tracks = (audio, subtitle); selectTracks() }
+    public func setSubtitleSize(em: Double) {
+        guard em > 0, em.isFinite, !stopped else { return }
+        guard subtitleEm != em else { return }
+        subtitleEm = em
+        prepareText()
+        if loadedSubtitle != nil { applyTextLayout() }
+    }
+
+    private func prepareText() {
+        wrapping?.cancel()
+        guard let source = external, let subtitleEm, source.pathExtension != "srt" else {
+            prepared = external
+            return
+        }
+        // Width in font ems, minus the outline on each side.
+        let width = canvasSize.width / canvasSize.height / subtitleEm - 2 * Self.outlineEm
+        wrapping = Task { [weak self] in
+            let url = await SubtitleWrapping.prepare(source, width: width)
+            guard !Task.isCancelled, let self, !stopped, external == source else { return }
+            prepared = url
+            selectTracks()
+        }
+    }
+
+    public func setSubtitleInset(_ fraction: Double) {
+        guard fraction.isFinite, !stopped else { return }
+        subtitleInset = min(1, max(0, fraction))
+        if loadedSubtitle != nil { updateTextPosition() }
+    }
+
+    private func updateTextPosition() {
+        let position = loadedSubtitle == nil ? 100 : 100 * (1 - subtitleInset)
+        mpv_set_property_string(mpv, "sub-pos", String(position))
+    }
+
+    private static let outlineEm = 1.0 / 16
+
+    private func applyTextLayout() {
+        guard let subtitleEm else { return }
+        // mpv uses a 720-unit canvas. The Noto CJK subset has 1160 ascender
+        // and 288 descender units per 1000 em. libass measures their sum.
+        let em = subtitleEm * 720
+        func set(_ key: String, _ value: String) { mpv_set_property_string(mpv, key, value) }
+        set("sub-ass-override", "force")
+        set("sub-use-margins", "yes")
+        set("sub-scale-signs", "no")
+        set("sub-font-size", String(em * 1.448))
+        set("sub-outline-size", String(em * Self.outlineEm))
+        set("sub-outline-color", "#E6000000")
+        set("sub-shadow-offset", "0")
+    }
+    public func setTracks(audio: Int, subtitle: Int, external: URL?, delay: Double) {
+        let changed = tracks != (audio, subtitle) || self.external != external
+        tracks = (audio, subtitle)
+        if self.external != external {
+            self.external = external
+            prepared = nil
+            prepareText()
+        }
+        subtitleDelay = delay
+        guard ready else { return }
+        if changed { selectTracks() }
+        else if loadedSubtitle != nil { setDelay(delay) }
+    }
+
+    private func setDelay(_ seconds: Double) {
+        var seconds = seconds
+        mpv_set_property(mpv, "sub-delay", MPV_FORMAT_DOUBLE, &seconds)
+    }
 
     public func stop() {
         guard !stopped else { return }
+        wrapping?.cancel()
         stopped = true
         command("stop")
     }
@@ -129,8 +209,13 @@ import QuartzCore
         while let event = mpv_wait_event(mpv, 0), event.pointee.event_id != MPV_EVENT_NONE {
             switch event.pointee.event_id {
             case MPV_EVENT_START_FILE:
+                ready = false
+                loadedSubtitle = nil
                 if let number = UInt32(string("path").dropFirst("iris://".count)) { generation = number; if pending == number { pending = 0 } }
-            case MPV_EVENT_FILE_LOADED, MPV_EVENT_VIDEO_RECONFIG: selectTracks()
+            case MPV_EVENT_FILE_LOADED:
+                ready = true
+                selectTracks()
+            case MPV_EVENT_VIDEO_RECONFIG: selectTracks()
             case MPV_EVENT_END_FILE:
                 if event.pointee.data.assumingMemoryBound(to: mpv_event_end_file.self).pointee.reason == MPV_END_FILE_REASON_ERROR { hasFailed = true }
             case MPV_EVENT_LOG_MESSAGE:
@@ -143,23 +228,46 @@ import QuartzCore
 
     /// The disc names tracks by PID; lavf keeps it as the source id.
     private func selectTracks() {
-        guard file == nil else { return }
+        guard ready, file == nil else { return }
+        if loadedSubtitle != prepared {
+            if loadedSubtitle != nil { command("sub-remove") }
+            loadedSubtitle = nil
+            if let url = prepared {
+                // The video demuxer is forced to MPEG-TS. Limit the override to this
+                // local text track and keep probing disabled for optical media.
+                let format = url.pathExtension == "srt" ? "srt" : "ass"
+                let fonts = url.deletingLastPathComponent().appendingPathComponent("fonts")
+                let hasFonts = FileManager.default.fileExists(atPath: fonts.path)
+                mpv_set_property_string(mpv, "sub-fonts-dir", hasFonts ? fonts.path : "")
+                mpv_set_property_string(mpv, "sub-font", hasFonts ? "Noto Sans CJK SC" : "sans-serif")
+                applyTextLayout()
+                mpv_set_property_string(mpv, "demuxer-lavf-format", format)
+                defer { mpv_set_property_string(mpv, "demuxer-lavf-format", "mpegts") }
+                if command("sub-add", url.path, "select") >= 0 { loadedSubtitle = url }
+            }
+        }
         let count = Int(string("track-list/count")) ?? 0
         var audio = "auto", subtitle = "no"
         for index in 0..<count {
+            if loadedSubtitle != nil, string("track-list/\(index)/type") == "sub", flag("track-list/\(index)/external") {
+                subtitle = string("track-list/\(index)/id")
+                continue
+            }
             guard let pid = Int(string("track-list/\(index)/src-id")) else { continue }
             let kind = string("track-list/\(index)/type"), id = string("track-list/\(index)/id")
             if kind == "audio", pid == tracks.audio { audio = id }
-            if kind == "sub", pid == tracks.subtitle { subtitle = id }
+            if kind == "sub", pid == tracks.subtitle, loadedSubtitle == nil { subtitle = id }
         }
         if audio != "auto", string("aid") != audio { mpv_set_property_string(mpv, "aid", audio) }
+        setDelay(loadedSubtitle == nil ? 0 : subtitleDelay)
+        if subtitleEm != nil { updateTextPosition() }
         if string("sid") != subtitle { mpv_set_property_string(mpv, "sid", subtitle) }
     }
 
-    private func command(_ arguments: String...) {
+    @discardableResult private func command(_ arguments: String...) -> Int32 {
         var pointers = arguments.map { UnsafePointer(strdup($0)) } + [nil]
-        mpv_command(mpv, &pointers)
-        pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) }
+        defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+        return mpv_command(mpv, &pointers)
     }
     private func string(_ name: String) -> String {
         guard let value = mpv_get_property_string(mpv, name) else { return "" }

@@ -136,6 +136,9 @@ public final class WebDAVDiscSource: DiscSource, @unchecked Sendable {
     private var cancelled = false
     private var waiting = 0
     private var failed = false
+    private var identification: Task<DiscIdentity?, Never>?
+    private static let catalog = ".iris-subtitles"
+    private static let refreshInterval = Duration.seconds(20) // Seikou's update cadence
 
     public var readState: SourceReadState {
         lock.withLock { failed ? .failed : waiting > 0 ? .waiting : .ready }
@@ -151,6 +154,74 @@ public final class WebDAVDiscSource: DiscSource, @unchecked Sendable {
     public init(client: WebDAVClient, path: String) {
         self.client = client
         self.path = path
+    }
+
+    // Each open disc owns a single directory read, shared by title and subtitles.
+    private func identity() async -> DiscIdentity? {
+        let task = lock.withLock {
+            if let identification { return identification }
+            let task = Task<DiscIdentity?, Never> { [client, path] in
+                guard (try? await client.list(Self.catalog)) != nil, !Task.isCancelled,
+                      let clips = try? await client.list(path + "/BDMV/STREAM") else { return nil }
+                return DiscIdentity(clips)
+            }
+            identification = task
+            return task
+        }
+        let result = await task.value
+        if result == nil { lock.withLock { if identification == task { identification = nil } } }
+        return result
+    }
+
+    /// A projected optical drive has one visible mount. Do not scan general libraries.
+    public static func mountedDisc(in root: [SourceEntry], client: WebDAVClient) async -> String? {
+        guard root.contains(where: { $0.name == catalog && $0.isDirectory }) else { return nil }
+        let visible = root.filter { !$0.name.hasPrefix(".") && ($0.isDirectory || $0.isVideo) }
+        guard visible.count == 1, let mount = visible.first, mount.isDirectory,
+              let contents = try? await client.list(mount.name),
+              contents.contains(where: { $0.isDirectory && $0.name.uppercased() == "BDMV" }) else { return nil }
+        return "/" + mount.name
+    }
+
+    public func discTitle() async -> String? {
+        guard let name = await identity()?.titleFile else { return nil }
+        while !Task.isCancelled {
+            guard let entries = try? await client.list(Self.catalog) else { return nil }
+            if let entry = entries.first(where: { $0.name == name && !$0.isDirectory && $0.size > 0 }) {
+                let url = client.url(Self.catalog + "/" + name)
+                guard let (bytes, size) = try? await client.range(url, 0, Int(entry.size)),
+                      size == entry.size, bytes.count == size,
+                      let title = String(data: bytes, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !title.isEmpty, title.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+                return title
+            }
+            do { try await Task.sleep(for: Self.refreshInterval) } catch { return nil }
+        }
+        return nil
+    }
+
+    /// Optional lookups run outside the media path and never start video prefetch.
+    func subtitle(playlist: Int, chapters: [Double]) async -> MatchedSubtitle? {
+        guard let disc = await identity() else { return nil }
+        let folder = Self.catalog + "/" + disc.subtitles
+        while !Task.isCancelled {
+            if let entries = try? await client.list(folder) {
+                let matches = DiscSubtitles.choices(entries, playlist: playlist, chapters: chapters.count)
+                for match in matches {
+                    let url = client.url(folder + "/" + match.entry.name)
+                    if let (data, size) = try? await client.range(url, 0, Int(match.entry.size)),
+                       size == match.entry.size, !Task.isCancelled,
+                       let file = MatchedSubtitle(match: match, data: data, chapterStart: chapters[match.chapter]) {
+                        await file.fetchFonts(for: match.entry.name, entries: entries, client: client, folder: folder)
+                        return Task.isCancelled ? nil : file
+                    }
+                }
+            }
+            // Seikou's disc agent may finish matching after playback started.
+            // Only poll the cached projection, never the disc.
+            do { try await Task.sleep(for: Self.refreshInterval) } catch { return nil }
+        }
+        return nil
     }
 
     public func list(_ path: String) -> [SourceEntry]? {
@@ -169,7 +240,11 @@ public final class WebDAVDiscSource: DiscSource, @unchecked Sendable {
         return file
     }
     public func cancel() {
-        let open = lock.withLock { cancelled = true; return Array(files.values) }
+        let open = lock.withLock {
+            cancelled = true
+            identification?.cancel()
+            return Array(files.values)
+        }
         open.forEach { $0.close() }
     }
 

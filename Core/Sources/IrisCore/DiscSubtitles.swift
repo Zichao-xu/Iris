@@ -1,0 +1,105 @@
+import CryptoKit
+import Foundation
+
+/// The same disc identifier used by Seikou / TheDiscDB. Only directory metadata
+/// participates. This is a catalogue key, not a security or integrity check.
+struct DiscIdentity: Sendable {
+    let subtitles: String
+    let titleFile: String?
+
+    init?(_ entries: [SourceEntry]) {
+        let streams = entries.filter { !$0.isDirectory && $0.name.lowercased().hasSuffix(".m2ts") }
+            .sorted { $0.name.uppercased() < $1.name.uppercased() }
+        guard !streams.isEmpty, streams.allSatisfy({ $0.size > 0 }),
+              Set(streams.map { $0.name.uppercased() }).count == streams.count else { return nil }
+        var md5 = Insecure.MD5()
+        for stream in streams {
+            withUnsafeBytes(of: stream.size.littleEndian) { md5.update(bufferPointer: $0) }
+        }
+        subtitles = "f." + md5.finalize().map { String(format: "%02X", $0) }.joined()
+
+        // The disc agent indexes titles separately by its sorted (name, size)
+        // list. Restrict the serialization to standard Blu-ray stream names.
+        guard streams.allSatisfy({ $0.name.range(of: #"^[0-9]{5}\.m2ts$"#, options: .regularExpression) != nil })
+        else { titleFile = nil; return }
+        let rows = streams.map { "('\($0.name)', \($0.size))" }.joined(separator: ", ")
+        let digest = Insecure.SHA1.hash(data: Data("[\(rows)]".utf8))
+        titleFile = digest.prefix(8).map { String(format: "%02x", $0) }.joined() + ".title"
+    }
+}
+
+enum DiscSubtitles {
+    /// Filtered NAS view: playlist.language.zero-based-chapter.offsetMs.extension
+    struct Match {
+        let entry: SourceEntry
+        let chapter: Int
+        let offset: Int
+        let language: String
+        let format: String
+        init?(_ entry: SourceEntry, playlist: Int, chapters: Int) {
+            let parts = entry.name.components(separatedBy: ".")
+            guard !entry.isDirectory, (1...5 * 1024 * 1024).contains(entry.size), // Seikou SubtitleStore limit
+                  parts.count == 5, parts[0] == String(format: "%05d", playlist),
+                  ["zh-Hans", "zh-Hant"].contains(parts[1]),
+                  let chapter = Int(parts[2]), (0..<chapters).contains(chapter),
+                  let offset = Int32(parts[3]), ["ass", "ssa", "srt"].contains(parts[4]) else { return nil }
+            self.entry = entry
+            self.chapter = chapter
+            self.offset = Int(offset)
+            self.language = parts[1]
+            self.format = parts[4]
+        }
+    }
+
+    static func choices(_ entries: [SourceEntry], playlist: Int, chapters: Int) -> [Match] {
+        let matches = entries.compactMap { Match($0, playlist: playlist, chapters: chapters) }
+        // A language with conflicting attachments needs a human decision.
+        return ["zh-Hans", "zh-Hant"].compactMap { language in
+            let candidates = matches.filter { $0.language == language }
+            return candidates.count == 1 ? candidates.first : nil
+        }
+    }
+}
+
+/// A private folder per attachment keeps different subsets of the same
+/// font family apart. No NAS URL or credentials go to the decoder.
+final class MatchedSubtitle: Sendable {
+    let url: URL
+    var fonts: URL { url.deletingLastPathComponent().appendingPathComponent("fonts") }
+    let start: Double
+    let language: String
+
+    init?(match: DiscSubtitles.Match, data: Data, chapterStart: Double) {
+        guard data.count == match.entry.size, let text = String(data: data, encoding: .utf8),
+              match.format == "srt" ? text.contains(" --> ") : text.contains("[Events]") && text.contains("Dialogue:") else { return nil }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        url = directory.appendingPathComponent("track").appendingPathExtension(match.format)
+        start = chapterStart + Double(match.offset) / 1000
+        language = match.language
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            return nil
+        }
+    }
+
+    func fetchFonts(for track: String, entries: [SourceEntry], client: WebDAVClient, folder: String) async {
+        var remaining: Int64 = 50 * 1024 * 1024 // Seikou FONTS_LIMIT_BYTES per attachment
+        for weight in ["Regular", "Bold"] {
+            let name = "NotoSansCJKsc-\(weight).otf"
+            let remote = track + "." + name
+            guard !Task.isCancelled,
+                  let entry = entries.first(where: { !$0.isDirectory && $0.name == remote }),
+                  entry.size > 0, entry.size <= remaining else { continue }
+            remaining -= entry.size
+            let url = client.url(folder + "/" + remote)
+            guard let (font, size) = try? await client.range(url, 0, Int(entry.size)),
+                  size == entry.size, font.count == size, font.starts(with: "OTTO".utf8) else { continue }
+            try? FileManager.default.createDirectory(at: fonts, withIntermediateDirectories: true)
+            try? font.write(to: fonts.appendingPathComponent(name), options: .atomic)
+        }
+    }
+    deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+}

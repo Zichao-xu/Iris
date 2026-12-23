@@ -7,6 +7,7 @@ import QuartzCore
 /// Decodes and shows what the disc hands over. Knows nothing about discs or menus.
 @MainActor public protocol PlaybackEngine: AnyObject {
     var layer: CALayer { get }
+    var canvasSize: CGSize { get }
     /// The stream's own clock, in seconds.
     var time: Double { get }
     var videoSize: CGSize { get }
@@ -22,7 +23,11 @@ import QuartzCore
     /// The stream on screen, which can lag behind the last one asked for.
     var generation: UInt32 { get }
     func setPaused(_ paused: Bool)
-    func setTracks(audio: Int, subtitle: Int)
+    var externalSubtitleActive: Bool { get }
+    /// Text layout relative to the displayed video canvas, independent of pixel density.
+    func setSubtitleSize(em: Double)
+    func setSubtitleInset(_ fraction: Double)
+    func setTracks(audio: Int, subtitle: Int, external: URL?, delay: Double)
     /// Ends playback for good. Streams may close a little later.
     func stop()
 }
@@ -59,7 +64,16 @@ public enum PlayerFailure: Equatable, Sendable {
     @ObservationIgnored private let source: DiscSource
     @ObservationIgnored private var overlaySerial: UInt32 = 0
     @ObservationIgnored private var overlaySize = CGSize(width: 1920, height: 1080)
-    @ObservationIgnored private var tracks = (-2, -2)
+    public enum SubtitleMode: Sendable { case automatic, disc, off }
+    public private(set) var subtitleMode: SubtitleMode = .automatic
+    public private(set) var matchedLanguage: String?
+    public private(set) var hasChineseTrack = false
+    public private(set) var discTitle: String?
+    @ObservationIgnored private var titleLookup: Task<Void, Never>?
+    @ObservationIgnored private var subtitleLookup: Task<Void, Never>?
+    @ObservationIgnored private var lookupPlaylist: Int?
+    @ObservationIgnored private var matched: MatchedSubtitle?
+    @ObservationIgnored private var tracks = (-2, -2, URL?.none, 0.0)
     @ObservationIgnored private var pausedByDisc = false
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var closed = false
@@ -77,6 +91,13 @@ public enum PlayerFailure: Equatable, Sendable {
             }
         }
         session.onChange = { [weak self] in Task { @MainActor in self?.refresh() } }
+        if let remote = source as? WebDAVDiscSource {
+            titleLookup = Task { [weak self] in
+                let title = await remote.discTitle()
+                guard !Task.isCancelled else { return }
+                self?.discTitle = title
+            }
+        }
         session.start(language: language)
         startTicker()
     }
@@ -123,10 +144,33 @@ public enum PlayerFailure: Equatable, Sendable {
         engine.setPaused(isPaused || pausedByDisc)
     }
 
+    public func chooseSubtitles(_ mode: SubtitleMode) {
+        subtitleMode = mode
+        refresh()
+    }
+
+    private func matchSubtitles(for target: Int?) {
+        guard target != lookupPlaylist else { return }
+        subtitleLookup?.cancel()
+        subtitleLookup = nil
+        matched = nil
+        matchedLanguage = nil
+        lookupPlaylist = target
+        guard let target, let source = source as? WebDAVDiscSource else { return }
+        subtitleLookup = Task { [weak self, chapters] in
+            let file = await source.subtitle(playlist: target, chapters: chapters)
+            guard !Task.isCancelled, let self, !closed, lookupPlaylist == target else { return }
+            matched = file
+            refresh()
+        }
+    }
+
     public func close() {
         guard !closed else { return }
         closed = true
         ticker?.cancel()
+        titleLookup?.cancel()
+        matchSubtitles(for: nil)
         engine.stop()
         let session = session, source = source
         Task.detached { if let session { session.close() } else { source.cancel() } }
@@ -166,12 +210,27 @@ public enum PlayerFailure: Equatable, Sendable {
             pausedByDisc.toggle()
             engine.setPaused(isPaused || pausedByDisc)
         }
-        if tracks != (Int(state.audio_pid), Int(state.subtitle_pid)) {
-            tracks = (Int(state.audio_pid), Int(state.subtitle_pid))
-            engine.setTracks(audio: tracks.0, subtitle: tracks.1)
+        let streamTime = engine.time
+        let position = session.position(engine.generation, seconds: streamTime)
+        let place = position.ms
+        if streamTime > 0, place >= 0 { set(\.time, min(Double(place) / 1000, max(duration, 0))) }
+
+        // A pop-up menu keeps the feature's clock. Top menus and interstitials do not.
+        let feature = playlist >= 0 && !chapters.isEmpty && !inTopMenu && (!menuVisible || popupAvailable)
+        set(\.hasChineseTrack, feature && state.chinese_pg_pid >= 0)
+        let automatic = feature && subtitleMode == .automatic
+        matchSubtitles(for: automatic ? playlist : nil)
+        let pid = subtitleMode == .off ? -1 : Int(automatic && hasChineseTrack ? state.chinese_pg_pid : state.subtitle_pid)
+        // Each seek starts a new stream clock. Keep the original, merged
+        // subtitle timeline and translate the clock instead of editing the file.
+        let file = position.playlist == playlist ? matched : nil
+        let delay = file.map { $0.start + position.offset } ?? 0
+        let selection = (Int(state.audio_pid), pid, file?.url, delay)
+        if tracks != selection {
+            tracks = selection
+            engine.setTracks(audio: selection.0, subtitle: pid, external: file?.url, delay: delay)
         }
-        let place = session.titleTime(engine.generation, seconds: engine.time)
-        if engine.time > 0, place >= 0 { set(\.time, min(Double(place) / 1000, max(duration, 0))) }
+        set(\.matchedLanguage, engine.externalSubtitleActive ? file?.language : nil)
         if state.overlay_serial != overlaySerial {
             overlaySerial = state.overlay_serial
             overlay = session.overlay().flatMap(image)

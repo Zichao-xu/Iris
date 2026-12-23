@@ -10,18 +10,37 @@ struct PlayerView: View {
     @State private var activity = 0
     @State private var scrub: Double?
     @State private var waiting = false
+    @State private var showingSubtitles = false
+    @State private var liftAtDragStart: Double?
+    @AppStorage("subtitles.enabled") private var subtitlesEnabled = true
+    @AppStorage("subtitles.automatic") private var automaticSubtitles = true
+    @AppStorage("subtitles.size") private var customSize: Int?
+    @AppStorage("subtitles.lift") private var subtitleLift = 0.0
+    @State private var transportHeight: CGFloat = 0
+    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    private let verticalMargin: CGFloat = 16
+    @ScaledMetric(relativeTo: .title3) private var defaultEm = UIFont.preferredFont(
+        forTextStyle: .title3, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
+    ).pointSize
     private let controlDelay: Duration = .seconds(4)
-    @Environment(\.dismiss) private var dismiss
+    let browse: () -> Void
+    let dismiss: () -> Void
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         GeometryReader { space in
-            // The engine draws a 16:9 canvas; a 4:3 disc sits inside it.
-            let canvas = fit(CGSize(width: 16, height: 9), in: space.size)
+            // Text may use the side margins. Menus and their hit targets stay on the picture.
+            let canvas = fit(player.engine.canvasSize, in: space.size)
             let picture = fit(player.videoSize, in: canvas)
             ZStack {
                 Color.black
                 VideoSurface(layer: player.engine.layer).frame(width: canvas.width, height: canvas.height)
+                    .onChange(of: subtitleEm / max(1, canvas.height), initial: true) { _, em in
+                        if phone { player.engine.setSubtitleSize(em: em) }
+                    }
+                    .onChange(of: max(subtitleLift, transportHeight / max(1, canvas.height)), initial: true) { _, fraction in
+                        if phone { player.engine.setSubtitleInset(fraction) }
+                    }
                 if let overlay = player.overlay {
                     Image(decorative: overlay, scale: 1).resizable().frame(width: picture.width, height: picture.height)
                 }
@@ -41,7 +60,24 @@ struct PlayerView: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay { if controls || player.isOpening || waiting { controlLayer.transition(.opacity) } }
+        .overlay(alignment: .topTrailing) {
+            if showingSubtitles {
+                // Keep the slider under the finger until the drag has ended.
+                let above = (liftAtDragStart ?? subtitleLift) >= 0.5
+                ZStack(alignment: above ? .bottomTrailing : .topTrailing) {
+                    Color.clear.ignoresSafeArea().contentShape(Rectangle())
+                        .onTapGesture { withAnimation { showingSubtitles = false } }
+                    subtitlePanel
+                }
+                .transition(.opacity)
+            } else if controls || player.isOpening || waiting {
+                controlLayer.transition(.opacity)
+            }
+        }
+        .onChange(of: subtitleMode, initial: true) { _, mode in
+            if player.subtitleMode != mode { player.chooseSubtitles(mode) }
+        }
+        .onChange(of: subtitleAvailable) { if !subtitleAvailable { showingSubtitles = false } }
         .overlay(alignment: .trailing) { if remote { RemotePad { player.press($0) } close: { remote = false }.padding(24) } }
         .overlay { if let failure = player.failure { failureView(failure) } }
         .background(.black)
@@ -60,15 +96,88 @@ struct PlayerView: View {
             if !Task.isCancelled, scrub == nil, !player.isPaused { withAnimation { controls = false } }
         }
         .onChange(of: phase) { if phase == .background, !player.isPaused { player.togglePause() } }
-        .onAppear {
-            try? AVAudioSession.sharedInstance().setActive(true)
-            UIApplication.shared.isIdleTimerDisabled = true
-            Orientation.lock(.landscape)
+        .onAppear { try? AVAudioSession.sharedInstance().setActive(true) }
+    }
+
+    private var subtitleMode: DiscPlayer.SubtitleMode {
+        guard subtitlesEnabled else { return .off }
+        return automaticSubtitles ? .automatic : .disc
+    }
+
+    private var subtitleAvailable: Bool {
+        player.playlist >= 0 && !player.inTopMenu && !player.chapters.isEmpty
+    }
+
+    private var subtitleEm: CGFloat { customSize.map { CGFloat($0) } ?? defaultEm }
+
+    private var subtitlePanel: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text("字幕").font(.headline)
+                if subtitlesEnabled, automaticSubtitles, player.matchedLanguage != nil || player.hasChineseTrack {
+                    Text(subtitleStatus).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if phone, subtitlesEnabled, player.matchedLanguage != nil {
+                    Button("恢复默认") {
+                        customSize = nil
+                        subtitleLift = 0
+                    }
+                    .font(.footnote).buttonStyle(.plain)
+                    .accessibilityLabel("恢复默认字号和位置")
+                    .disabled(customSize == nil && subtitleLift == 0)
+                }
+                Toggle("显示字幕", isOn: $subtitlesEnabled).labelsHidden()
+            }
+            Picker("字幕来源", selection: $automaticSubtitles) {
+                Text("自动匹配中文").tag(true)
+                Text("跟随原盘").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .disabled(!subtitlesEnabled)
+
+            if phone && subtitlesEnabled {
+                if !automaticSubtitles || player.matchedLanguage == nil {
+                    Text("字号和位置仅适用于外挂文字字幕").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    let size = Int(subtitleEm.rounded())
+                    // Keep the system text-size range, including the current user setting.
+                    let lower = min(size, Int(UIFont.preferredFont(forTextStyle: .footnote).pointSize))
+                    let upper = max(size, Int(UIFont.preferredFont(forTextStyle: .largeTitle).pointSize))
+                    Stepper(value: Binding(get: { size }, set: { customSize = $0 }), in: lower...upper) {
+                        Text("字号  \(size)").monospacedDigit()
+                    }
+                    HStack(spacing: 10) {
+                        Text("位置")
+                        Slider(value: $subtitleLift, in: 0...1) {
+                            Text("字幕高度")
+                        } minimumValueLabel: { Image(systemName: "arrow.down") }
+                          maximumValueLabel: { Image(systemName: "arrow.up") }
+                          onEditingChanged: { liftAtDragStart = $0 ? subtitleLift : nil }
+                        .tint(.white)
+                    }
+                }
+            }
         }
-        .onDisappear {
-            player.close()
-            UIApplication.shared.isIdleTimerDisabled = false
-            Orientation.lock(.allButUpsideDown)
+        .font(.subheadline)
+        .tint(.blue)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(width: 300)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .opacity(liftAtDragStart == nil ? 1 : 0.18)
+        .animation(.easeOut(duration: 0.15), value: liftAtDragStart != nil)
+        .onDisappear { liftAtDragStart = nil }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .accessibilityAction(.escape) { showingSubtitles = false }
+    }
+
+    private var subtitleStatus: String {
+        switch player.subtitleMode {
+        case .off: return "字幕已关闭"
+        case .disc: return "跟随原盘"
+        case .automatic:
+            if let language = player.matchedLanguage { return language == "zh-Hant" ? "外挂 · 繁体中文" : "外挂 · 简体中文" }
+            return player.hasChineseTrack ? "原盘 · 中文" : "自动匹配中文"
         }
     }
 
@@ -77,10 +186,23 @@ struct PlayerView: View {
             HStack(spacing: 16) {
                 Button("关闭", systemImage: "xmark") { dismiss() }
                 VStack(alignment: .leading) {
-                    Text(name).font(.headline).lineLimit(1)
+                    Text(player.discTitle ?? name).font(.headline).lineLimit(1).truncationMode(.middle)
                     if player.skippedJavaMenus { Text("这张碟的菜单需要 Java，已直接播放正片").font(.footnote) }
                 }
                 Spacer()
+                Button("片源", systemImage: "folder") {
+                    controls = false
+                    browse()
+                }
+                if subtitleAvailable {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            controls = false
+                            showingSubtitles = true
+                        }
+                    } label: { Label("字幕", systemImage: "captions.bubble") }
+                    .accessibilityValue(subtitleStatus)
+                }
                 if player.hasMenus {
                     if player.popupAvailable { Button("弹出菜单", systemImage: "list.bullet.rectangle") { act { player.press(.popup) }; controls = false } }
                     Button("主菜单", systemImage: "opticaldisc") { act { player.press(.topMenu) }; controls = false }
@@ -100,10 +222,12 @@ struct PlayerView: View {
                     Text(clock(player.duration)).monospacedDigit().font(.footnote)
                     if player.chapters.count > 1 { Button("下一章", systemImage: "forward.end.fill") { act { chapter(1) } } }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { transportHeight = $0 + verticalMargin }
+                .onDisappear { transportHeight = 0 }
             }
         }
         .labelStyle(.iconOnly).buttonStyle(RoundButton()).foregroundStyle(.white)
-        .padding(.horizontal, 24).padding(.vertical, 16)
+        .padding(.horizontal, 24).padding(.vertical, verticalMargin)
         .background {
             LinearGradient(colors: [.black.opacity(0.7), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea().allowsHitTesting(false)

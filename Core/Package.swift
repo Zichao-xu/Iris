@@ -20,7 +20,7 @@ let package = Package(
         .target(name: "IrisCore", dependencies: ["CIrisDisc"], resources: [.copy("BDJ")]),
         .target(name: "IrisMPV", dependencies: ["IrisCore", .product(name: "MPVKit", package: "MPVKit")]),
         .executableTarget(name: "irisprobe", dependencies: ["IrisCore", "IrisMPV"]),
-        .testTarget(name: "IrisCoreTests", dependencies: ["IrisCore"])
+        .testTarget(name: "IrisCoreTests", dependencies: ["IrisCore", "IrisMPV"])
     ],
     swiftLanguageModes: [.v5]
 )

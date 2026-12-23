@@ -88,6 +88,9 @@ func pixel(_ overlay: (pixels: Data, width: Int, height: Int)?, _ x: Int, _ y: I
         #expect(reader.session.state.title == 1)
         #expect(videoTimes(reader.seen[1].data).first == 900_000)
         #expect(reader.session.titleTime(2, seconds: 11) == 1000)
+        let position = reader.session.position(2, seconds: 11)
+        #expect(position.playlist == reader.session.state.playlist)
+        #expect(position.offset == 10)
         if let dump = ProcessInfo.processInfo.environment["IRIS_DUMP"] { try? reader.seen[1].data.write(to: URL(fileURLWithPath: dump)) }
         reader.session.close()
     }
@@ -99,6 +102,8 @@ func pixel(_ overlay: (pixels: Data, width: Int, height: Int)?, _ x: Int, _ y: I
         #expect(await reader.wait { reader.seen.count == 2 && reader.seen[1].data.count > 200_000 })
         #expect(reader.seen[1].replace)
         let first = Double(videoTimes(reader.seen[1].data).first ?? 0) / 90_000
+        let position = reader.session.position(2, seconds: first)
+        #expect(abs(first - position.offset - Double(position.ms) / 1000) < 0.002)
         #expect(abs(reader.session.titleTime(2, seconds: first) - 3000) < 1100)   // the picture before it
         reader.session.close()
     }

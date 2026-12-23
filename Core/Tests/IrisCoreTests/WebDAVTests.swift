@@ -26,6 +26,33 @@ func temporaryFolder() throws -> URL {
 }
 
 @Suite struct WebDAVTests {
+    @Test func onlyExposeDirectPlayForAnUnambiguousOpticalShare() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let server = try Server(root)
+        let client = server.client()
+        defer { client.invalidate() }
+        func mount() async throws -> String? {
+            let entries = try await client.list("")
+            return await WebDAVDiscSource.mountedDisc(in: entries, client: client)
+        }
+        let disc = root.appending(path: "测试光盘 #1")
+        try FileManager.default.createDirectory(at: disc, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appending(path: ".iris-subtitles"), withIntermediateDirectories: true)
+        #expect(try await mount() == nil)
+        try FileManager.default.createDirectory(at: disc.appending(path: "BDMV"), withIntermediateDirectories: true)
+        #expect(try await mount() == "/测试光盘 #1")
+        let file = root.appending(path: "片段.m2ts")
+        try Data([1]).write(to: file)
+        #expect(try await mount() == nil)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: root.appending(path: "另一张碟"), withIntermediateDirectories: true)
+        #expect(try await mount() == nil)
+        try FileManager.default.removeItem(at: root.appending(path: "另一张碟"))
+        try FileManager.default.removeItem(at: root.appending(path: ".iris-subtitles"))
+        #expect(try await mount() == nil)
+    }
+
     @Test func listsNamesThatNeedEscaping() async throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -49,6 +49,7 @@ typedef struct iris_state {
     int64_t duration_ms;
     int audio_pid;         ///< the track the disc selected, -1 for none
     int subtitle_pid;      ///< -1 for none or hidden
+    int chinese_pg_pid;    ///< first Chinese picture subtitle, independent of the disc's toggle
     uint32_t overlay_serial;
     uint32_t missed_taps;  ///< taps that hit no menu button
     char error[256];
@@ -76,8 +77,9 @@ void iris_disc_stream_cancel(iris_disc *disc, uint32_t generation);
 void iris_disc_get_state(iris_disc *disc, iris_state *state);
 /// Start of a chapter, -1 when there is none.
 int64_t iris_disc_chapter_start(iris_disc *disc, int index);
-/// Stream time as the engine reports it, to a place in the title; -1 when unknown.
-int64_t iris_disc_title_time(iris_disc *disc, uint32_t generation, double stream_seconds);
+/// Map engine time to title time (-1 if unknown). Optional outputs give the
+/// exact seconds to add to title-relative subtitles, and the displayed playlist.
+int64_t iris_disc_title_time(iris_disc *disc, uint32_t generation, double stream_seconds, double *offset, int *playlist);
 /// Copies the menu plane as premultiplied BGRA. Returns 0 when nothing shows.
 /// Call with NULL pixels for the size.
 int iris_disc_copy_overlay(iris_disc *disc, uint32_t *pixels, int *width, int *height);

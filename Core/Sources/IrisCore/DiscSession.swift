@@ -78,7 +78,12 @@ public final class DiscSession: @unchecked Sendable {
         iris_disc_get_state(disc, &state)
         return state
     }
-    public func titleTime(_ generation: UInt32, seconds: Double) -> Int64 { iris_disc_title_time(disc, generation, seconds) }
+    public func titleTime(_ generation: UInt32, seconds: Double) -> Int64 { iris_disc_title_time(disc, generation, seconds, nil, nil) }
+    func position(_ generation: UInt32, seconds: Double) -> (ms: Int64, offset: Double, playlist: Int) {
+        var offset = 0.0, playlist: Int32 = -1
+        let ms = iris_disc_title_time(disc, generation, seconds, &offset, &playlist)
+        return (ms, offset, Int(playlist))
+    }
     public func chapterStart(_ index: Int) -> Int64 { iris_disc_chapter_start(disc, Int32(index)) }
 
     /// The menu plane, premultiplied BGRA; nil when nothing shows.

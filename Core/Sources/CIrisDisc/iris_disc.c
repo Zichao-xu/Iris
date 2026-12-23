@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/time.h>
 
 enum {
@@ -27,7 +28,7 @@ typedef struct { int kind, a, b; int64_t value; } command;
 enum { CMD_KEY, CMD_TAP, CMD_SEEK, CMD_CHAPTER };
 
 /// One uninterrupted run of a clip, and where it sits on the stream's timeline.
-typedef struct { uint32_t generation; int64_t base, title_start; } segment;
+typedef struct { uint32_t generation; int64_t base, title_start; int playlist; } segment;
 
 struct iris_disc {
     iris_io io;
@@ -377,19 +378,29 @@ static void begin_segment(iris_disc *d, int64_t base) {
     d->base = base;
     d->delta = base - reference;
     pthread_mutex_lock(&d->lock);
-    d->segments[d->segment_count++ % SEGMENTS] = (segment){ d->generation, base, start + reference - in };
+    d->segments[d->segment_count++ % SEGMENTS] = (segment){ d->generation, base, start + reference - in, d->state.playlist };
     pthread_mutex_unlock(&d->lock);
     announce_tracks(d);
 }
 
 static void publish_tracks(iris_disc *d) {
     const BLURAY_CLIP_INFO *c = clip(d);
-    int audio = -1, subtitle = -1;
+    int audio = -1, subtitle = -1, chinese = -1;
+    for (int i = 0; c && i < c->pg_stream_count; i++) {
+        const BLURAY_STREAM_INFO *s = &c->pg_streams[i];
+        const char *lang = (const char *)s->lang;
+        if (s->coding_type == BLURAY_STREAM_TYPE_SUB_PG &&
+            (!strncasecmp(lang, "zho", 3) || !strncasecmp(lang, "zh", 3) || !strncasecmp(lang, "chi", 3) || !strncasecmp(lang, "cmn", 3))) {
+            chinese = s->pid;
+            break;
+        }
+    }
     if (c && d->audio_index >= 1 && d->audio_index <= c->audio_stream_count) audio = c->audio_streams[d->audio_index - 1].pid;
     if (c && d->subtitle_on && d->subtitle_index >= 1 && d->subtitle_index <= c->pg_stream_count) subtitle = c->pg_streams[d->subtitle_index - 1].pid;
     pthread_mutex_lock(&d->lock);
     d->state.audio_pid = audio;
     d->state.subtitle_pid = subtitle;
+    d->state.chinese_pg_pid = chinese;
     pthread_mutex_unlock(&d->lock);
 }
 
@@ -608,7 +619,7 @@ iris_disc *iris_disc_open(iris_io io, iris_events events, const char *language, 
     d->events = events;
     d->ring = malloc(RING);
     d->bd = bd_init();
-    d->state.title = d->state.playlist = d->state.audio_pid = d->state.subtitle_pid = -1;
+    d->state.title = d->state.playlist = d->state.audio_pid = d->state.subtitle_pid = d->state.chinese_pg_pid = -1;
     d->base = TIMELINE_START;
     pthread_mutex_init(&d->lock, NULL);
     pthread_cond_init(&d->wake, NULL);
@@ -697,13 +708,15 @@ int64_t iris_disc_chapter_start(iris_disc *d, int index) {
     return start;
 }
 
-int64_t iris_disc_title_time(iris_disc *d, uint32_t generation, double seconds) {
+int64_t iris_disc_title_time(iris_disc *d, uint32_t generation, double seconds, double *offset, int *playlist) {
     int64_t t = (int64_t)(seconds * 90000), result = -1;
     pthread_mutex_lock(&d->lock);
     unsigned count = d->segment_count < SEGMENTS ? d->segment_count : SEGMENTS;
     for (unsigned i = 1; i <= count; i++) {
         segment s = d->segments[(d->segment_count - i) % SEGMENTS];
         if (s.generation != generation) continue;
+        if (offset) *offset = (s.base - s.title_start) / 90000.0;
+        if (playlist) *playlist = s.playlist;
         int64_t time = s.title_start + t - s.base;
         result = time > 0 ? time / 90 : 0;
         if (t >= s.base) break;

@@ -3,7 +3,7 @@ Iris links the MPVKit product, not MPVKit-GPL.
 The LGPL and GPL texts are included in this folder.
 
 Iris source and build instructions
-https://github.com/Zichao-xu/Iris/tree/ios-v0.1.0/iOS
+https://github.com/Zichao-xu/Iris/tree/ios-v0.1.1/iOS
 
 MPVKit source, build scripts, upstream projects and exact binary dependencies
 https://github.com/mpvkit/MPVKit/tree/1.1.1
