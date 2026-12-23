@@ -1,0 +1,14 @@
+Iris for iOS uses MPVKit 1.1.1 (LGPL v3), including libmpv, FFmpeg and libbluray.
+Iris links the MPVKit product, not MPVKit-GPL.
+The LGPL and GPL texts are included in this folder.
+
+Iris source and build instructions
+https://github.com/Zichao-xu/Iris/tree/ios-v0.1.0/iOS
+
+MPVKit source, build scripts, upstream projects and exact binary dependencies
+https://github.com/mpvkit/MPVKit/tree/1.1.1
+https://github.com/mpvkit/MPVKit/blob/1.1.1/Package.swift
+
+To rebuild with a modified MPVKit, point the dependency in Core/Package.swift
+at your local package, regenerate the iOS project with XcodeGen, then build
+and sign with Xcode. The libraries retain their respective licenses.

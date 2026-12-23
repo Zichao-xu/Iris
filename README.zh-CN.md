@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Zichao-xu/Iris/releases/latest">下载 Mac 版</a> ·
+  <a href="https://github.com/Zichao-xu/Iris/releases/tag/ios-v0.1.0">iOS 测试版</a> ·
   <a href="docs/macos.md">Mac 使用指南（英文）</a> ·
   <a href="README.md">English</a>
 </p>

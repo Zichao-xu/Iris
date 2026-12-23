@@ -1,0 +1,134 @@
+import Foundation
+import Testing
+@testable import IrisCore
+
+final class Server {
+    let process = Process()
+    let url: URL
+    init(_ root: URL, delay: Int = 0) throws {
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "webdav.py")
+        process.arguments = [script.path, root.path, String(delay)]
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        let port = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        url = URL(string: "http://127.0.0.1:\(port)/")!
+    }
+    deinit { process.terminate() }
+    func client(_ password: String = "iris") -> WebDAVClient { WebDAVClient(server: .init(url: url, user: "iris"), password: password) }
+}
+
+func temporaryFolder() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "iris-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder
+}
+
+@Suite struct WebDAVTests {
+    @Test func listsNamesThatNeedEscaping() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appending(path: "蓝光 #1 & 50%/BDMV"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: root.appending(path: "蓝光 #1 & 50%/a b.txt"))
+        let server = try Server(root)
+        #expect(try await server.client().list("") == [SourceEntry(name: "蓝光 #1 & 50%", isDirectory: true)])
+        #expect(try await server.client().list("/蓝光 #1 & 50%") == [.init(name: "BDMV", isDirectory: true), .init(name: "a b.txt", isDirectory: false, size: 1)])
+    }
+
+    @Test func saysWhyItCannotConnect() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let server = try Server(root)
+        await #expect(throws: WebDAVError.unauthorized) { try await server.client("wrong").list("") }
+        await #expect(throws: WebDAVError.notFound) { try await server.client().list("nothing") }
+    }
+
+    @Test func readsExactlyTheFileThroughFailures() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var bytes = Data(count: 7_654_321)
+        bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+        try bytes.write(to: root.appending(path: "flaky.bin"))
+        let server = try Server(root)
+        let file = try #require(WebDAVDiscSource(client: server.client(), path: "").open("flaky.bin"))
+        #expect(file.size == Int64(bytes.count))
+        func read(_ offset: Int, _ count: Int) throws -> Data {
+            var data = Data(count: count), done = 0
+            while done < count {
+                let n = try data.withUnsafeMutableBytes { try file.read(at: Int64(offset + done), into: .init(rebasing: $0[done...])) }
+                if n == 0 { break }
+                done += n
+            }
+            return data.prefix(done)
+        }
+        for (offset, count) in [(6_000_000, 500_000), (0, 7_654_321), (1_048_570, 12), (7_654_000, 4096), (3_000_000, 1)] {
+            #expect(try read(offset, count) == bytes[offset..<min(offset + count, bytes.count)])
+        }
+        file.close()
+    }
+
+    @Test func cancelReleasesAWaitingRead() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(count: 5_000_000).write(to: root.appending(path: "a"))
+        let server = try Server(root, delay: 1500)
+        let source = WebDAVDiscSource(client: server.client(), path: "")
+        let start = Date()
+        let opened = Task.detached { source.open("a") == nil }
+        try await Task.sleep(for: .milliseconds(200))
+        source.cancel()
+        #expect(await opened.value)
+        #expect(Date().timeIntervalSince(start) < 1)
+        #expect(source.readState == .ready)
+    }
+
+    @Test func timeoutReleasesDemandWithoutRepeatingTheWait() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(count: RemoteFile.chunk * 2).write(to: root.appending(path: "stalled.m2ts"))
+        let server = try Server(root)
+        let client = WebDAVClient(server: .init(url: server.url, user: "iris"), password: "iris", timeout: 0.75)
+        defer { client.invalidate() }
+        let source = WebDAVDiscSource(client: client, path: "")
+        #expect(source.open("optional") == nil)
+        #expect(source.readState == .ready)
+        let file = try #require(source.open("stalled.m2ts"))
+        defer { file.close() }
+        let start = Date()
+        let task = Task.detached {
+            var data = Data(count: 1)
+            return try? data.withUnsafeMutableBytes { try file.read(at: Int64(RemoteFile.chunk), into: $0) }
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(source.readState == .waiting)
+        #expect(await task.value == nil)
+        #expect(Date().timeIntervalSince(start) < 2)
+        #expect(source.readState == .failed)
+    }
+
+    @Test func incompleteRangesAreNotEndOfFile() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(count: RemoteFile.chunk * 2).write(to: root.appending(path: "short.m2ts"))
+        let server = try Server(root)
+        let source = WebDAVDiscSource(client: server.client(), path: "")
+        let file = try #require(source.open("short.m2ts"))
+        defer { file.close() }
+        var data = Data(count: 1)
+        #expect(throws: URLError.self) {
+            try data.withUnsafeMutableBytes { try file.read(at: Int64(RemoteFile.chunk), into: $0) }
+        }
+        #expect(source.readState == .failed)
+    }
+
+    @Test(.enabled(if: discs != nil)) func menuDiscPlaysOverTheNetwork() async throws {
+        let server = try Server(discs!, delay: 30)
+        let reader = Reader(WebDAVDiscSource(client: server.client(), path: "/disc-menu"))
+        #expect(await reader.wait(8) { reader.session.state.menu_visible == 1 && reader.session.overlay() != nil })
+        reader.session.tap(x: 220, y: 210)
+        #expect(await reader.wait { reader.seen.count == 2 && reader.seen[1].data.count > 1_000_000 })
+        #expect(reader.session.state.title == 1)
+        reader.session.close()
+    }
+}

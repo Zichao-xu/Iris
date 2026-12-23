@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Zichao-xu/Iris/releases/latest">Download for Mac</a> ·
+  <a href="https://github.com/Zichao-xu/Iris/releases/tag/ios-v0.1.0">iOS beta</a> ·
   <a href="docs/macos.md">Mac guide</a> ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>

@@ -3,7 +3,13 @@
 Iris interoperates with the following third-party components. They
 are not authored by this project and remain subject to their own licenses.
 
-## VLC / LibVLC
+## iOS
+
+Iris for iOS uses the [MPVKit 1.1.1](https://github.com/mpvkit/MPVKit/tree/1.1.1) package, including libmpv, FFmpeg and libbluray. The build uses the LGPL v3 MPVKit product. See its [dependency manifest](https://github.com/mpvkit/MPVKit/blob/1.1.1/Package.swift), the [license texts](iOS/Notices/), and the [build instructions](iOS/README.md#build-from-source). The release IPA omits the optional BD-J runtime and its assets.
+
+## macOS
+
+### VLC / LibVLC
 
 - Project: [VideoLAN VLC](https://www.videolan.org/vlc/)
 - Runtime used by the release build: VLC 3.0.23 for Apple Silicon
@@ -13,7 +19,7 @@ are not authored by this project and remain subject to their own licenses.
 The application release bundle contains the official LibVLC runtime and
 plugins. No modified VideoLAN binaries are distributed by this project.
 
-## libbluray
+### libbluray
 
 - Project: [VideoLAN libbluray](https://www.videolan.org/developers/libbluray.html)
 - License: LGPL-2.1-or-later
@@ -22,7 +28,7 @@ plugins. No modified VideoLAN binaries are distributed by this project.
 libbluray and its runtime dependencies are bundled in the release archive.
 They are installed through Homebrew only for local builds.
 
-## MakeMKV / libmmbd
+### MakeMKV / libmmbd
 
 - Project: [MakeMKV](https://www.makemkv.com/)
 - License: proprietary; see the vendor's terms
@@ -31,7 +37,7 @@ MakeMKV is optional and user-installed. It is detected at runtime for discs
 that require an AACS or BD+ backend. It is never bundled or redistributed by
 this project.
 
-## libass and text shaping dependencies
+### libass and text shaping dependencies
 
 - libass 0.17.5: [upstream](https://github.com/libass/libass), ISC license.
   Built from the pinned official source with a macOS 26 deployment target and
