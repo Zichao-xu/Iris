@@ -1,6 +1,6 @@
 # Iris for Mac
 
-[Download for Mac](https://github.com/Zichao-xu/Iris/releases/latest) · [Keyboard shortcuts](#keyboard-shortcuts) · [Build from source](#build-from-source)
+[Download for Mac](https://github.com/Zichao-xu/Iris/releases/tag/v0.3.1) · [Keyboard shortcuts](#keyboard-shortcuts) · [Build from source](#build-from-source)
 
 ## Getting started
 

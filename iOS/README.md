@@ -4,7 +4,7 @@ Requires iOS 17 or later. The interface is in Simplified Chinese.
 
 ## Install
 
-Download the IPA from [GitHub Releases](https://github.com/Zichao-xu/Iris/releases?q=ios-v). Sign it with your own iOS signing identity before installing, or build it in Xcode.
+Download the IPA from [GitHub Releases](https://github.com/Zichao-xu/Iris/releases/tag/v2). Sign it with your own iOS signing identity before installing, or build it in Xcode.
 
 ## Play a disc
 
