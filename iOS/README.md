@@ -47,6 +47,8 @@ For discs with several Chinese attachments, **自动匹配中文** keeps the mai
 
 Open **角色评论模式** for compatible discs. Select commentary audio and display commentary subtitles alongside the main dialogue. Adjust the size and position of each subtitle layer independently. The default styling keeps the original ASS colors.
 
+With **适应** and **自动适配画幅** enabled, commentary uses the same automatic zoom and detection interval as regular playback. To check this, play a clip that switches between letterboxed and full-frame video. Turn commentary on and off, then reopen the title with commentary saved. Check that the picture follows each format change and both subtitle lines remain visible with dialogue at the bottom or top.
+
 Tap the floating remote to open the disc controls. In landscape, the remote can dock in the side margins outside the movie. Controls near the camera move inward as the phone turns.
 
 ## Build from source

@@ -529,6 +529,8 @@ import QuartzCore
         set("sub-back-color", String(format: "#%02X000000", Int(255 * captionStyle.background)))
         set("sub-border-style", captionStyle.background == 0 ? "outline-and-shadow" : "background-box")
         set("sub-ass-override", paired ? "no" : "force")
+        // Paired ASS keeps its own styles. Anchor both lanes to the visible frame during zoom.
+        set("sub-ass-force-margins", paired ? "yes" : "no")
         set("sub-use-margins", "yes")
         set("sub-scale-signs", "no")
         set("sub-font-size", String(em * 1.448))

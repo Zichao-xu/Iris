@@ -124,7 +124,7 @@ struct PlayerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Menus map touches to the whole frame, and the other ratios are explicit choices.
-    private var fitsBars: Bool { commentary == nil && adaptsAspect && aspect == "适应" && !player.menuVisible && !player.isOpening && player.failure == nil }
+    private var fitsBars: Bool { adaptsAspect && aspect == "适应" && !player.menuVisible && !player.isOpening && player.failure == nil }
     private var controlsVisible: Bool { panel == nil && (controls || player.isOpening || waiting) }
 
     private var surface: some View {
