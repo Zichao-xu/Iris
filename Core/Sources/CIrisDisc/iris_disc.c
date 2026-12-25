@@ -1,4 +1,5 @@
 #include "iris_disc.h"
+#include "commentary.h"
 #include "iris_bdj.h"
 
 #include <Libbluray/bluray.h>
@@ -28,7 +29,7 @@ typedef struct { int kind, a, b; int64_t value; } command;
 enum { CMD_KEY, CMD_TAP, CMD_SEEK, CMD_CHAPTER };
 
 /// One uninterrupted run of a clip, and where it sits on the stream's timeline.
-typedef struct { uint32_t generation; int64_t base, title_start; int playlist; } segment;
+typedef struct { uint32_t generation; int64_t base, title_start, item_start; iris_bookmark mark; } segment;
 
 struct iris_disc {
     iris_io io;
@@ -45,10 +46,12 @@ struct iris_disc {
 
     uint8_t *ring;
     size_t head, used;
+    iris_mix mix;
     uint32_t generation, cancelled;
     int ended, reader_done;
 
     iris_state state;
+    iris_bookmark resume;
     BLURAY_TITLE_INFO *info;     // disc thread writes under the lock
     segment segments[SEGMENTS];
     unsigned segment_count;
@@ -292,6 +295,10 @@ static void ring_write(iris_disc *d, const uint8_t *data, size_t length) {
         size_t tail = (d->head + d->used) % RING, first = RING - tail < length ? RING - tail : length;
         memcpy(d->ring + tail, data, first);
         memcpy(d->ring, data + first, length - first);
+        if (d->mix.lead && d->mix.playlist == d->state.playlist) {
+            for (size_t i=0; i+192<=length; i+=192)
+                mix_packet(&d->mix,data+i,d->ring,tail+i,RING,READ_AHEAD/2);
+        } else mix_clear(&d->mix);
         d->used += length;
     }
     pthread_cond_broadcast(&d->wake);
@@ -338,11 +345,20 @@ static void announce_tracks(iris_disc *d) {
         { c->audio_streams, c->audio_stream_count },
         { c->pg_streams, c->pg_stream_count },
     };
-    for (int g = 0; g < 3; g++) for (int i = 0; i < groups[g].count && at + 9 < (int)sizeof pmt; i++) {
+    int remaining = c->video_stream_count + c->audio_stream_count + c->pg_stream_count;
+    for (int g = 0; g < 3; g++) for (int i = 0; i < groups[g].count && at + 9 <= (int)sizeof pmt; i++) {
         BLURAY_STREAM_INFO s = groups[g].streams[i];
         uint8_t entry[] = { s.coding_type, (uint8_t)(0xe0 | s.pid >> 8), (uint8_t)s.pid, 0xf0, 0 };
         memcpy(pmt + at, entry, sizeof entry);
         at += sizeof entry;
+        remaining--;
+        // ISO 639 descriptor. Reserve all remaining stream entries and the section CRC.
+        if (g && s.lang[0] && s.lang[1] && s.lang[2] && at + 6 + remaining * 5 + 4 <= (int)sizeof pmt) {
+            uint8_t descriptor[] = { 0x0a, 4, s.lang[0], s.lang[1], s.lang[2], 0 };
+            pmt[at - 1] = sizeof descriptor;
+            memcpy(pmt + at, descriptor, sizeof descriptor);
+            at += sizeof descriptor;
+        }
     }
     write_section(d, 0, pat, 12);
     write_section(d, 0x100, pmt, at);
@@ -358,6 +374,7 @@ static void begin_generation(iris_disc *d, int replace) {
     }
     d->generation++;
     d->head = d->used = 0;
+    mix_clear(&d->mix);
     d->ended = d->reader_done = 0;
     uint32_t generation = d->generation;
     int quit = d->quit;
@@ -378,7 +395,8 @@ static void begin_segment(iris_disc *d, int64_t base) {
     d->base = base;
     d->delta = base - reference;
     pthread_mutex_lock(&d->lock);
-    d->segments[d->segment_count++ % SEGMENTS] = (segment){ d->generation, base, start + reference - in, d->state.playlist };
+    iris_bookmark mark = { d->state.title, d->state.playlist, d->item, c ? atoi(c->clip_id) : -1, 0 };
+    d->segments[d->segment_count++ % SEGMENTS] = (segment){ d->generation, base, start + reference - in, start, mark };
     pthread_mutex_unlock(&d->lock);
     announce_tracks(d);
 }
@@ -497,7 +515,11 @@ static void run_command(iris_disc *d, command c) {
     switch (c.kind) {
         case CMD_KEY:
             if (c.a == IRIS_KEY_TOP_MENU) bd_menu_call(d->bd, -1);
-            else bd_user_input(d->bd, -1, keys[c.a]);
+            else if (c.a >= IRIS_KEY_0 && c.a <= IRIS_KEY_9)
+                bd_user_input(d->bd, -1, BD_VK_0 + c.a - IRIS_KEY_0);
+            else if (c.a >= IRIS_KEY_RED && c.a <= IRIS_KEY_BLUE)
+                bd_user_input(d->bd, -1, BD_VK_RED + c.a - IRIS_KEY_RED);
+            else if ((unsigned)c.a < sizeof(keys) / sizeof(keys[0])) bd_user_input(d->bd, -1, keys[c.a]);
             break;
         case CMD_TAP: {
             // BD-J does not report hit testing. Keep transparent space usable for player controls.
@@ -540,6 +562,11 @@ static void *disc_thread(void *argument) {
     // Often only the menu needs Java and the disc opens without it, then gets stuck.
     int java = disc->bdj_detected && !disc->bdj_handled && !(disc->first_play_supported && disc->top_menu_supported);
     d->use_vm = !java && !disc->no_menu_support && bd_play(d->bd);
+    // Use the disc's own navigation so the following items and menus still work.
+    if (d->use_vm && d->resume.title > 0 && (unsigned)d->resume.title <= disc->num_titles &&
+        !is_java(d, d->resume.title)) {
+        bd_play_title(d->bd, (unsigned)d->resume.title);
+    }
     if (!d->use_vm) {
 main_title_fallback:
         java = disc->bdj_detected;
@@ -571,7 +598,7 @@ main_title_fallback:
             d->jump = 1;
             overlay(d, NULL);
             pthread_mutex_lock(&d->lock);
-            d->state.java_title = d->state.menu_visible = d->state.popup_available = d->state.paused_by_disc = 0;
+            d->state.has_menus = d->state.java_title = d->state.menu_visible = d->state.popup_available = d->state.paused_by_disc = 0;
             pthread_mutex_unlock(&d->lock);
             goto main_title_fallback;
         }
@@ -589,6 +616,20 @@ main_title_fallback:
         idle_reads = idle ? idle_reads + 1 : 0;
 
         if (length > 0) {
+            iris_bookmark m = d->resume;
+            if (m.playlist >= 0 && d->state.playlist == m.playlist && d->state.title == m.title) {
+                d->resume.playlist = -1;
+                if (d->info && (unsigned)m.item < d->info->clip_count && m.elapsed_ms >= 0) {
+                    const BLURAY_CLIP_INFO *part = &d->info->clips[m.item];
+                    if (atoi(part->clip_id) == m.clip && (uint64_t)m.elapsed_ms < (part->out_time - part->in_time) / 90) {
+                        uint64_t target = part->start_time + (uint64_t)m.elapsed_ms * 90;
+                        if (bd_seek_time(d->bd, target) >= 0) {
+                            d->seeked = d->jump = 1;
+                            continue; // never publish pre-seek data
+                        }
+                    }
+                }
+            }
             settle(d);
             retime(unit, length, d->delta);
             pthread_mutex_lock(&d->lock);
@@ -610,8 +651,9 @@ main_title_fallback:
 
 // ---- public ----
 
-iris_disc *iris_disc_open(iris_io io, iris_events events, const char *language, const char *assets) {
+iris_disc *iris_disc_open(iris_io io, iris_events events, const char *language, const char *assets, iris_bookmark resume) {
     iris_disc *d = calloc(1, sizeof *d);
+    d->resume = resume;
     d->io = io;
     d->bdj.io = io;
     atomic_init(&d->bdj.failed, 0);
@@ -669,12 +711,14 @@ int64_t iris_disc_stream_read(iris_disc *d, uint32_t generation, uint8_t *buffer
     int64_t result = 0;
     pthread_mutex_lock(&d->lock);
     while (!d->quit && d->generation == generation && d->cancelled != generation) {
-        if (d->used) {
-            size_t n = (size_t)length < d->used ? (size_t)length : d->used;
+        size_t available = d->used - (d->ended ? 0 : d->mix.held);
+        if (available) {
+            size_t n = (size_t)length < available ? (size_t)length : available;
             if (n > RING - d->head) n = RING - d->head;
             memcpy(buffer, d->ring + d->head, n);
             d->head = (d->head + n) % RING;
             d->used -= n;
+            if (d->ended) mix_clear(&d->mix);
             result = (int64_t)n;
             break;
         }
@@ -701,6 +745,33 @@ void iris_disc_get_state(iris_disc *d, iris_state *state) {
     pthread_mutex_unlock(&d->lock);
 }
 
+int iris_disc_single_clip(iris_disc *d, int playlist) {
+    int id = -1;
+    pthread_mutex_lock(&d->lock);
+    if (d->info && d->state.playlist == playlist && d->info->clip_count == 1)
+        id = atoi(d->info->clips[0].clip_id);
+    pthread_mutex_unlock(&d->lock);
+    return id;
+}
+
+int iris_disc_preview_clip(iris_disc *d, int playlist, double seconds, double *pts, double *fraction) {
+    int id = -1;
+    pthread_mutex_lock(&d->lock);
+    if (d->info && d->state.playlist == playlist) {
+        for (uint32_t i = 0; i < d->info->clip_count; i++) {
+            const BLURAY_CLIP_INFO *part = &d->info->clips[i];
+            double elapsed = seconds * 90000 - part->start_time;
+            if (part->out_time <= part->in_time || elapsed < 0 || elapsed >= part->out_time - part->in_time) continue;
+            id = atoi(part->clip_id);
+            *pts = (part->in_time + elapsed) / 90000;
+            *fraction = elapsed / (part->out_time - part->in_time);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&d->lock);
+    return id;
+}
+
 int64_t iris_disc_chapter_start(iris_disc *d, int index) {
     pthread_mutex_lock(&d->lock);
     int64_t start = d->info && index >= 0 && (uint32_t)index < d->info->chapter_count ? (int64_t)(d->info->chapters[index].start / 90) : -1;
@@ -708,7 +779,7 @@ int64_t iris_disc_chapter_start(iris_disc *d, int index) {
     return start;
 }
 
-int64_t iris_disc_title_time(iris_disc *d, uint32_t generation, double seconds, double *offset, int *playlist) {
+int64_t iris_disc_title_time(iris_disc *d, uint32_t generation, double seconds, double *offset, iris_bookmark *mark) {
     int64_t t = (int64_t)(seconds * 90000), result = -1;
     pthread_mutex_lock(&d->lock);
     unsigned count = d->segment_count < SEGMENTS ? d->segment_count : SEGMENTS;
@@ -716,8 +787,11 @@ int64_t iris_disc_title_time(iris_disc *d, uint32_t generation, double seconds, 
         segment s = d->segments[(d->segment_count - i) % SEGMENTS];
         if (s.generation != generation) continue;
         if (offset) *offset = (s.base - s.title_start) / 90000.0;
-        if (playlist) *playlist = s.playlist;
         int64_t time = s.title_start + t - s.base;
+        if (mark) {
+            *mark = s.mark;
+            mark->elapsed_ms = (time - s.item_start) / 90;
+        }
         result = time > 0 ? time / 90 : 0;
         if (t >= s.base) break;
     }
@@ -733,4 +807,26 @@ int iris_disc_copy_overlay(iris_disc *d, uint32_t *pixels, int *width, int *heig
     *height = d->height;
     pthread_mutex_unlock(&d->lock);
     return visible;
+}
+
+void iris_disc_mix(iris_disc *d,int playlist,int lead,int bed,float level) {
+    pthread_mutex_lock(&d->lock);
+    iris_mix *m = &d->mix;
+    if (m->playlist != playlist || m->lead != lead || m->bed != bed) {
+        memset(m,0,sizeof(*m));
+        m->playlist = playlist;
+        m->lead = lead;
+        m->bed = bed;
+        m->gain = level/2;
+    }
+    m->level = level;
+    pthread_cond_broadcast(&d->wake);
+    pthread_mutex_unlock(&d->lock);
+}
+
+unsigned iris_disc_pairs(iris_disc *d) {
+    pthread_mutex_lock(&d->lock);
+    unsigned n = d->mix.mixed;
+    pthread_mutex_unlock(&d->lock);
+    return n;
 }

@@ -17,7 +17,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "CIrisDisc", dependencies: [.product(name: "MPVKit", package: "MPVKit")], linkerSettings: [.linkedFramework("JavaScriptCore")]),
-        .target(name: "IrisCore", dependencies: ["CIrisDisc"], resources: [.copy("BDJ")]),
+        .target(name: "IrisCore", dependencies: ["CIrisDisc"], resources: [.copy("BDJ"), .copy("DualASS.js")]),
         .target(name: "IrisMPV", dependencies: ["IrisCore", .product(name: "MPVKit", package: "MPVKit")]),
         .executableTarget(name: "irisprobe", dependencies: ["IrisCore", "IrisMPV"]),
         .testTarget(name: "IrisCoreTests", dependencies: ["IrisCore", "IrisMPV"])

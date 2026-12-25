@@ -3,6 +3,8 @@ import Foundation
 
 public enum DiscKey: UInt32, Sendable {
     case up = 0, down, left, right, enter, popup, topMenu
+    case zero, one, two, three, four, five, six, seven, eight, nine
+    case red, green, yellow, blue
 }
 
 /// Swift face of the C disc core.
@@ -19,7 +21,8 @@ public final class DiscSession: @unchecked Sendable {
     public convenience init(source: DiscSource) { self.init(source: source, assets: Self.menuAssets) }
     init(source: DiscSource, assets: String?) { self.source = source; self.assets = assets }
 
-    public func start(language: String) {
+    public func start(language: String) { start(language: language, resume: nil) }
+    func start(language: String, resume: iris_bookmark?) {
         let context = Unmanaged.passUnretained(self).toOpaque()
         let io = iris_io(
             ctx: context,
@@ -43,7 +46,7 @@ public final class DiscSession: @unchecked Sendable {
             stream: { context, generation, replace in DiscSession.from(context).onStream?(generation, replace != 0) },
             changed: { context in DiscSession.from(context).onChange?() }
         )
-        disc = iris_disc_open(io, events, language, assets)
+        disc = iris_disc_open(io, events, language, assets, resume ?? iris_bookmark(title: -1, playlist: -1, item: -1, clip: -1, elapsed_ms: 0))
     }
 
     /// Blocks until the engine has let go of its streams and the disc thread has ended.
@@ -60,6 +63,10 @@ public final class DiscSession: @unchecked Sendable {
     public func press(_ key: DiscKey) { iris_disc_key(disc, iris_key(key.rawValue)) }
     public func tap(x: Int, y: Int) { iris_disc_tap(disc, Int32(x), Int32(y)) }
     public func seek(milliseconds: Int64) { iris_disc_seek(disc, milliseconds) }
+    func mix(_ playlist: Int, _ lead: Int, _ bed: Int, _ level: Double) {
+        iris_disc_mix(disc, Int32(playlist), Int32(lead), Int32(bed), Float(level))
+    }
+    var pairs: UInt32 { iris_disc_pairs(disc) }
     public func chapter(_ index: Int) { iris_disc_chapter(disc, Int32(index)) }
 
     public func read(_ generation: UInt32, _ buffer: UnsafeMutablePointer<UInt8>, _ count: Int64) -> Int64 {
@@ -79,11 +86,25 @@ public final class DiscSession: @unchecked Sendable {
         return state
     }
     public func titleTime(_ generation: UInt32, seconds: Double) -> Int64 { iris_disc_title_time(disc, generation, seconds, nil, nil) }
-    func position(_ generation: UInt32, seconds: Double) -> (ms: Int64, offset: Double, playlist: Int) {
-        var offset = 0.0, playlist: Int32 = -1
-        let ms = iris_disc_title_time(disc, generation, seconds, &offset, &playlist)
-        return (ms, offset, Int(playlist))
+    func position(_ generation: UInt32, seconds: Double) -> (ms: Int64, offset: Double, playlist: Int, mark: iris_bookmark) {
+        var offset = 0.0, mark = iris_bookmark()
+        let ms = iris_disc_title_time(disc, generation, seconds, &offset, &mark)
+        return (ms, offset, ms < 0 ? -1 : Int(mark.playlist), mark)
     }
+    func singleClip(playlist: Int) -> String? {
+        guard let disc else { return nil }
+        let clip = iris_disc_single_clip(disc, Int32(playlist))
+        return clip >= 0 ? String(format: "BDMV/STREAM/%05d.m2ts", clip) : nil
+    }
+
+    func previewClip(playlist: Int, time: Double) -> (file: String, pts: Double, fraction: Double)? {
+        var pts = 0.0, fraction = 0.0
+        guard let disc else { return nil }
+        let clip = iris_disc_preview_clip(disc, Int32(playlist), time, &pts, &fraction)
+        guard clip >= 0 else { return nil }
+        return (String(format: "BDMV/STREAM/%05d.m2ts", clip), pts, fraction)
+    }
+
     public func chapterStart(_ index: Int) -> Int64 { iris_disc_chapter_start(disc, Int32(index)) }
 
     /// The menu plane, premultiplied BGRA; nil when nothing shows.

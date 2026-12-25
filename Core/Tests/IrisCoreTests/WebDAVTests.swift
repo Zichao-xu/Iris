@@ -134,7 +134,20 @@ func temporaryFolder() throws -> URL {
         #expect(source.readState == .failed)
     }
 
-    @Test func incompleteRangesAreNotEndOfFile() throws {
+    @Test func retryProbesTheFirstBlockOfANewClip() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data(count: 1024).write(to: root.appending(path: "offline.m2ts"))
+        let server = try Server(root)
+        let source = WebDAVDiscSource(client: server.client(), path: "")
+        #expect(source.open("offline.m2ts") == nil)
+        #expect(source.readState == .failed)
+        await #expect(throws: WebDAVError.self) { try await source.checkFailedBlock() }
+        try Data().write(to: root.appending(path: "repaired"))
+        #expect(try await source.checkFailedBlock())
+    }
+
+    @Test func incompleteRangesAreNotEndOfFile() async throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
         try Data(count: RemoteFile.chunk * 2).write(to: root.appending(path: "short.m2ts"))
@@ -147,6 +160,11 @@ func temporaryFolder() throws -> URL {
             try data.withUnsafeMutableBytes { try file.read(at: Int64(RemoteFile.chunk), into: $0) }
         }
         #expect(source.readState == .failed)
+        await #expect(throws: URLError.self) { try await source.checkFailedBlock() }
+        try Data().write(to: root.appending(path: "repaired"))
+        #expect(try await source.checkFailedBlock())
+        try Data(count: RemoteFile.chunk * 3).write(to: root.appending(path: "short.m2ts"))
+        #expect(try await !source.checkFailedBlock())
     }
 
     @Test(.enabled(if: discs != nil)) func menuDiscPlaysOverTheNetwork() async throws {
@@ -158,4 +176,42 @@ func temporaryFolder() throws -> URL {
         #expect(reader.session.state.title == 1)
         reader.session.close()
     }
+}
+
+@Test func bufferReportsContiguousDataAndDropsDistantWindow() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let chunk = RemoteFile.chunk
+    try Data(count: chunk * 10).write(to: root.appending(path: "video.m2ts"))
+    let server = try Server(root)
+    let client = server.client()
+    defer { client.invalidate() }
+    let source = WebDAVDiscSource(client: client, path: "")
+    source.setAheadMiB(0)
+    let file = try #require(source.open("video.m2ts"))
+    defer { file.close() }
+    var bytes = Data(count: 64)
+    func read(_ index: Int) throws {
+        _ = try bytes.withUnsafeMutableBytes { try file.read(at: Int64(index * chunk), into: $0) }
+    }
+    try read(0)
+    #expect(source.bufferStatus.ahead == chunk - bytes.count)
+    source.setAheadMiB(2)
+    for _ in 0..<100 where source.bufferStatus.ahead < 3 * chunk - bytes.count {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(source.bufferStatus.ahead == 3 * chunk - bytes.count)
+    try await Task.sleep(for: .milliseconds(1050))
+    #expect(source.bufferStatus.bytesPerSecond > 0)
+    try await Task.sleep(for: .milliseconds(1050))
+    #expect(source.bufferStatus.bytesPerSecond == 0)
+    source.invalidateReadPosition()
+    #expect(source.bufferStatus.ahead == 0)
+    try read(0)
+    source.setAheadMiB(0)
+    #expect(source.bufferStatus.ahead == chunk - bytes.count)
+    try read(9)
+    #expect(source.bufferStatus.ahead == chunk - bytes.count)
+    file.close()
+    #expect(source.bufferStatus.ahead == 0)
 }

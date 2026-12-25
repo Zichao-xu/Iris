@@ -69,7 +69,9 @@ class Handler(BaseHTTPRequestHandler):
         first, last = int(first), min(int(last), size - 1)
         if path.name == "stalled.m2ts" and first:
             time.sleep(3)
-        if path.name == "short.m2ts" and first:
+        if path.name == "offline.m2ts" and not (root / "repaired").exists():
+            return self.reply(503)
+        if path.name == "short.m2ts" and first and not (root / "repaired").exists():
             last -= 1
         if first > last: return self.reply(416)
         with open(path, "rb") as file:

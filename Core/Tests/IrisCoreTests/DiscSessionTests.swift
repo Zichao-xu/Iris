@@ -1,4 +1,5 @@
 import Foundation
+import CIrisDisc
 import Testing
 @testable import IrisCore
 
@@ -13,7 +14,7 @@ final class Reader: @unchecked Sendable {
     var seen: [(generation: UInt32, replace: Bool, data: Data, ended: Bool)] { lock.withLock { streams } }
 
     /// `rate` in bytes per second, so the disc is not run through in an instant.
-    init(_ source: DiscSource, rate: Double = 4_000_000, assets: String? = DiscSession.menuAssets) {
+    init(_ source: DiscSource, rate: Double = 4_000_000, assets: String? = DiscSession.menuAssets, resume: iris_bookmark? = nil) {
         session = DiscSession(source: source, assets: assets)
         session.onStream = { [unowned self] generation, replace in
             lock.withLock { streams.append((generation, replace, Data(), false)) }
@@ -32,7 +33,7 @@ final class Reader: @unchecked Sendable {
                 session.closeStream(generation)
             }
         }
-        session.start(language: "zho")
+        session.start(language: "zho", resume: resume)
     }
     func wait(_ seconds: Double = 5, until done: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
@@ -106,6 +107,25 @@ func pixel(_ overlay: (pixels: Data, width: Int, height: Int)?, _ x: Int, _ y: I
         #expect(abs(first - position.offset - Double(position.ms) / 1000) < 0.002)
         #expect(abs(reader.session.titleTime(2, seconds: first) - 3000) < 1100)   // the picture before it
         reader.session.close()
+    }
+
+    @Test func resumeStartsWithTheSavedClip() async throws {
+        let reader = Reader(disc("disc-menu"))
+        #expect(await reader.wait { reader.session.state.menu_visible == 1 && reader.session.overlay() != nil })
+        reader.session.tap(x: 220, y: 210)
+        #expect(await reader.wait { reader.seen.count == 2 && reader.seen[1].data.count > 1_000_000 })
+        let mark = reader.session.position(2, seconds: 13).mark
+        reader.session.close()
+        #expect(mark.title == 1 && mark.elapsed_ms == 3000)
+        let reopened = Reader(disc("disc-menu"), resume: mark)
+        defer { reopened.session.close() }
+        #expect(await reopened.wait { reopened.seen.first?.data.count ?? 0 > 100_000 })
+        let first = try #require(reopened.seen.first)
+        let pts = try #require(videoTimes(first.data).first)
+        let current = reopened.session.position(first.generation, seconds: Double(pts) / 90_000).mark
+        #expect(current.title == mark.title && current.playlist == mark.playlist)
+        #expect(current.clip == mark.clip && current.item == mark.item)
+        #expect(abs(current.elapsed_ms - mark.elapsed_ms) < 1100)
     }
 
     @Test(.enabled(if: DiscSession.menuAssets != nil, "Requires the optional BD-J runtime"))

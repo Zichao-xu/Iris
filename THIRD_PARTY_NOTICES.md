@@ -7,6 +7,8 @@ are not authored by this project and remain subject to their own licenses.
 
 Iris for iOS uses the [MPVKit 1.1.1](https://github.com/mpvkit/MPVKit/tree/1.1.1) package, including libmpv, FFmpeg and libbluray. The build uses the LGPL v3 MPVKit product. See its [dependency manifest](https://github.com/mpvkit/MPVKit/blob/1.1.1/Package.swift), the [license texts](iOS/Notices/), and the [build instructions](iOS/README.md#build-from-source). The release IPA omits the optional BD-J runtime and its assets.
 
+The iOS app bundles [LXGW WenKai Lite](iOS/Notices/LXGWWenKaiLite.txt), [Noto Sans SC and Noto Serif SC](iOS/Notices/NotoSC.txt) under the SIL Open Font License 1.1.
+
 ## macOS
 
 ### VLC / LibVLC
@@ -53,5 +55,4 @@ this project.
   with a macOS 26 deployment target; the system Homebrew library is not rewritten.
   System CoreText/Core Animation frameworks are not bundled.
 
-No fonts are included in the repository or release. User-imported fonts retain
- their original licenses and are not installed system-wide.
+User-imported fonts retain their original licenses and are not installed system-wide.

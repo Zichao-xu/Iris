@@ -27,7 +27,13 @@ def entry(meta):
     if not (0 < st.st_size == item['fileSize'] <= LIMIT):
         return
     language = 'zh-Hant' if re.search(r'繁|hant|zh[-_](tw|hk)|cht', item['name']+' '+item['language'], re.I) else 'zh-Hans'
-    path = view / a['discKey'] / f"{a['playlistId']}.{language}.{a['chapter']}.{item['offsetMs']}{sub.suffix.lower()}"
+    stem = f"{a['playlistId']}.{language}.{a['chapter']}.{item['offsetMs']}"
+    # Older players see only the primary five-field name. Each additional
+    # attachment and its fonts have their own namespace, even for equal labels.
+    if item['language'] == 'zh-x-alt' or re.search('副音轨|评论音轨|commentary', item['name'], re.I):
+        label = re.sub(r'[^\w一-鿿 ·()-]', ' ', item['name']).strip() or '其他字幕'
+        stem += '.' + meta.parent.name + '.' + label[:36]
+    path = view / a['discKey'] / (stem + sub.suffix.lower())
     return path, sub, (st.st_ino,st.st_mtime_ns,st.st_size), meta.stat().st_mtime_ns, item.get('fonts', [])
 
 
