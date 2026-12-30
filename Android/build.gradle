@@ -11,8 +11,8 @@ android {
     defaultConfig {
         minSdk 26 // StorageManager.openProxyFileDescriptor for seekable network files
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.1.1'
         ndk { abiFilters.addAll(targets) }
     }
     sourceSets.main {
@@ -40,5 +40,28 @@ def disc = tasks.register('compileDisc', Exec) {
     inputs.property('ndk', android.ndkVersion)
     inputs.property('minSdk', android.defaultConfig.minSdk)
     outputs.dirs('build/disc/libs', 'build/disc/notices', 'build/disc/res')
+    doLast {
+        // Android TV launcher banners are 320 × 180 px at xhdpi, with the name in the artwork.
+        def res = file('build/disc/res')
+        def icon = javax.imageio.ImageIO.read(new File(res, 'drawable-nodpi/iris.png'))
+        def banner = new java.awt.image.BufferedImage(320, 180, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        def g = banner.createGraphics()
+        try {
+            g.color = new java.awt.Color(icon.getRGB(0, 0))
+            g.fillRect(0, 0, banner.width, banner.height)
+            g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            g.font = new java.awt.Font('SansSerif', java.awt.Font.BOLD, 56)
+            def metrics = g.fontMetrics
+            int left = (banner.width - 104 - 14 - metrics.stringWidth('Iris')) / 2
+            g.drawImage(icon.getScaledInstance(104, 104, java.awt.Image.SCALE_AREA_AVERAGING), left, 38, null)
+            g.color = java.awt.Color.WHITE
+            g.drawString('Iris', left + 118, 90 + (metrics.ascent - metrics.descent).intdiv(2))
+        } finally {
+            g.dispose()
+        }
+        def output = new File(res, 'drawable-xhdpi/tv_banner.png')
+        output.parentFile.mkdirs()
+        javax.imageio.ImageIO.write(banner, 'png', output)
+    }
 }
 preBuild.dependsOn(disc)

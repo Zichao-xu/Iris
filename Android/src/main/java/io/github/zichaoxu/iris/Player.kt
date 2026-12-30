@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.*
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
@@ -49,8 +50,10 @@ private fun fileDescriptor(activity: Activity, file: SourceFile): ParcelFileDesc
     }
 }
 
-class Player(private val activity: Activity, private val source: Source, private val item: Entry,
+class Player(private val activity: MainActivity, private val source: Source, private val item: Entry,
              private val exit: () -> Unit) : FrameLayout(activity), Disc.Listener, Closeable {
+    private companion object { const val SKIP_MS = 10_000 }
+    private val tv = activity.television
     private val vlc = LibVLC(activity, arrayListOf("--no-video-title-show", "--no-sub-autodetect-file"))
     private val engine = MediaPlayer(vlc)
     private val video = VLCVideoLayout(activity)
@@ -62,13 +65,19 @@ class Player(private val activity: Activity, private val source: Source, private
     private val controls = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(0xc4090b11.toInt())
-        setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(12))
+        val side = context.dp(if (tv) TV_SIDE else 12)
+        setPadding(side, context.dp(8), side, context.dp(if (tv) TV_TOP else 12))
     }
     private val toggle = activity.action("暂停") { togglePlay() }
     private val clock = activity.label("", 13)
     private val seek = SeekBar(activity)
     private val hide = Runnable { if (engine.isPlaying || state?.menu == true) showControls(false) }
     private val ui = Handler(Looper.getMainLooper())
+    private var holdingConfirm = false
+    private var explainedMenu = false
+    private val revealControls = Runnable {
+        if (holdingConfirm) showControls(true)
+    }
     private var descriptor: ParcelFileDescriptor? = null
     private var disc: Disc? = null
     private var state: Disc.State? = null
@@ -102,21 +111,25 @@ class Player(private val activity: Activity, private val source: Source, private
             }
             override fun onStopTrackingTouch(bar: SeekBar) { dragging = false; jump(bar.progress.toLong()) }
         })
-        val buttons = LinearLayout(context)
+        val buttons = LinearLayout(context).apply { gravity = Gravity.CENTER_HORIZONTAL }
         fun button(view: Button) = buttons.addView(view, LinearLayout.LayoutParams(WRAP, WRAP).apply {
             marginEnd = context.dp(8)
         })
         button(activity.action("返回", click = exit))
         button(toggle)
-        button(activity.action("−10 秒") { jump(position() - 10000) })
-        button(activity.action("+10 秒") { jump(position() + 10000) })
+        button(activity.action("−10 秒") { jump(position() - SKIP_MS) })
+        button(activity.action("+10 秒") { jump(position() + SKIP_MS) })
         if (item.directory) {
             button(activity.action("主菜单") { menu(Disc.Key.TOP) })
             button(activity.action("弹出菜单") { menu(Disc.Key.POPUP) })
         }
         button(activity.action("音轨") { tracks(true) })
         button(activity.action("字幕") { tracks(false) })
-        controls.addView(HorizontalScrollView(context).apply { addView(buttons) }, MATCH, WRAP)
+        controls.addView(HorizontalScrollView(context).apply {
+            isFillViewport = tv
+            isFocusable = false
+            addView(buttons)
+        }, MATCH, WRAP)
         addView(controls, LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         image.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_UP) {
@@ -135,6 +148,7 @@ class Player(private val activity: Activity, private val source: Source, private
     }
 
     fun start() {
+        if (tv) showControls(false)
         engine.attachViews(video, null, true, false)
         if (item.directory) disc = Disc(source, item, this)
         else Thread {
@@ -207,7 +221,15 @@ class Player(private val activity: Activity, private val source: Source, private
         if (previous?.serial != state.serial) {
             this.image.setImageBitmap(image)
             this.image.invalidate()
-            if (image != null) { message.visibility = GONE; showControls(false) }
+            if (image != null) {
+                message.visibility = GONE
+                // Animated menu frames must not steal focus from the transport controls.
+                if (!tv || previous?.width == 0 || previous == null) showControls(false)
+                if (tv && !explainedMenu) {
+                    explainedMenu = true
+                    Toast.makeText(context, "方向键选择，确认键进入，长按确认键显示播放控制栏", Toast.LENGTH_LONG).show()
+                }
+            }
         }
         if (previous != null && previous.misses != state.misses) showControls(controls.visibility != VISIBLE)
         if (previous?.audio != state.audio || previous.subtitle != state.subtitle) followDisc()
@@ -249,7 +271,8 @@ class Player(private val activity: Activity, private val source: Source, private
 
     private fun scheduleHide() {
         ui.removeCallbacks(hide)
-        if (!dragging && !paused) ui.postDelayed(hide, 2000)
+        // A remote user may still be reading the options. Back dismisses the TV bar.
+        if (!tv && !dragging && !paused) ui.postDelayed(hide, 2000)
     }
 
     private fun showControls(show: Boolean) {
@@ -257,7 +280,7 @@ class Player(private val activity: Activity, private val source: Source, private
         controls.visibility = if (show) VISIBLE else GONE
         if (show) {
             updateClock(position())
-            if (!isInTouchMode && !controls.hasFocus()) toggle.requestFocus()
+            if ((tv || !isInTouchMode) && !controls.hasFocus()) toggle.requestFocus()
             scheduleHide()
         } else requestFocus()
     }
@@ -267,7 +290,11 @@ class Player(private val activity: Activity, private val source: Source, private
     private fun updateClock(ms: Long) {
         val total = duration()
         seek.isEnabled = total > 0 && (disc != null || engine.isSeekable)
-        seek.max = total.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+        val maximum = total.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+        if (maximum != seek.max) {
+            seek.max = maximum
+            seek.keyProgressIncrement = SKIP_MS
+        }
         if (!dragging) seek.progress = ms.coerceAtMost(seek.max.toLong()).toInt()
         clock.text = if (total > 0) DateUtils.formatElapsedTime(ms / 1000) + " / " +
             DateUtils.formatElapsedTime(total / 1000) else ""
@@ -290,6 +317,7 @@ class Player(private val activity: Activity, private val source: Source, private
     }
 
     fun pause() {
+        cancelConfirm()
         paused = true
         if (engine.isPlaying) engine.pause()
         toggle.text = "播放"
@@ -302,18 +330,45 @@ class Player(private val activity: Activity, private val source: Source, private
             paused = false
             engine.play()
             toggle.text = "暂停"
-            showControls(true)
+            showControls(!tv)
         }
     }
 
-    fun key(code: Int): Boolean {
+    fun dismissControls(): Boolean {
+        if (!tv || controls.visibility != VISIBLE) return false
+        showControls(false)
+        return true
+    }
+
+    // A five-button remote must reach the player even while the disc owns the D-pad.
+    // Wait for release before sending Enter so a long press never activates a disc item.
+    fun key(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val confirm = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
+            code == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (tv && confirm && holdingConfirm) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                cancelConfirm()
+                if (!event.isCanceled && controls.visibility != VISIBLE && state?.menu == true)
+                    disc?.key(Disc.Key.ENTER)
+            }
+            return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        if (tv && confirm && controls.visibility != VISIBLE && state?.menu == true) {
+            holdingConfirm = true
+            ui.postDelayed(revealControls, ViewConfiguration.getLongPressTimeout().toLong())
+            return true
+        }
+        if (event.repeatCount > 0 && (confirm || code == KeyEvent.KEYCODE_MENU ||
+            code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_SPACE)) return true
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> togglePlay()
             KeyEvent.KEYCODE_MEDIA_PAUSE -> pause()
             KeyEvent.KEYCODE_MEDIA_PLAY -> if (!engine.isPlaying) togglePlay()
             KeyEvent.KEYCODE_MENU -> showControls(controls.visibility != VISIBLE)
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> jump(position() + 10000)
-            KeyEvent.KEYCODE_MEDIA_REWIND -> jump(position() - 10000)
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> jump(position() + SKIP_MS)
+            KeyEvent.KEYCODE_MEDIA_REWIND -> jump(position() - SKIP_MS)
             else -> {
                 if (controls.visibility == VISIBLE) {
                     scheduleHide()
@@ -324,17 +379,30 @@ class Player(private val activity: Activity, private val source: Source, private
                     KeyEvent.KEYCODE_DPAD_DOWN -> Disc.Key.DOWN
                     KeyEvent.KEYCODE_DPAD_LEFT -> Disc.Key.LEFT
                     KeyEvent.KEYCODE_DPAD_RIGHT -> Disc.Key.RIGHT
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> Disc.Key.ENTER
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> Disc.Key.ENTER
                     else -> return false
                 }
-                if (state?.menu == true) disc?.key(key) else showControls(true)
+                when {
+                    state?.menu == true -> disc?.key(key)
+                    tv && (key == Disc.Key.LEFT || key == Disc.Key.RIGHT) && duration() > 0 -> {
+                        jump(position() + if (key == Disc.Key.LEFT) -SKIP_MS else SKIP_MS)
+                        seek.requestFocus()
+                    }
+                    else -> showControls(true)
+                }
             }
         }
         return true
     }
 
+    private fun cancelConfirm() {
+        ui.removeCallbacks(revealControls)
+        holdingConfirm = false
+    }
+
     override fun close() {
         if (closed) return
+        cancelConfirm()
         closed = true
         ui.removeCallbacks(hide)
         engine.setEventListener(null)

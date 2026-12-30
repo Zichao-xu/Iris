@@ -5,7 +5,10 @@ package io.github.zichaoxu.iris
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -18,6 +21,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import java.util.concurrent.Executors
@@ -26,6 +30,10 @@ const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 const val ACCENT = 0xffb3d4ff.toInt()
 const val MUTED = 0xffa7afbc.toInt()
+
+// Keep TV text and actions inside the 5% overscan margin of Android TV's 960 × 540 dp canvas.
+const val TV_SIDE = 48
+const val TV_TOP = 27
 
 fun Context.dp(value: Int) = (resources.displayMetrics.density * value).toInt()
 fun Context.label(title: String, size: Int = 16, color: Int = Color.WHITE) = TextView(this).apply {
@@ -40,18 +48,26 @@ fun Context.action(title: String, primary: Boolean = false, click: () -> Unit) =
     minWidth = dp(48)
     minHeight = dp(48)
     setPadding(dp(14), 0, dp(14), 0)
-    setTextColor(if (primary) Color.BLACK else Color.WHITE)
+    val states = arrayOf(intArrayOf(android.R.attr.state_pressed),
+        intArrayOf(android.R.attr.state_focused), intArrayOf())
+    setTextColor(ColorStateList(states, intArrayOf(Color.WHITE, Color.BLACK,
+        if (primary) Color.BLACK else Color.WHITE)))
     val normal = if (primary) ACCENT else 0xe6292e38.toInt()
     background = GradientDrawable().apply {
         cornerRadius = dp(14).toFloat()
-        color = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_pressed),
-            intArrayOf(android.R.attr.state_focused), intArrayOf()),
-            intArrayOf(0xff5485b3.toInt(), if (primary) Color.WHITE else 0xff416487.toInt(), normal))
+        color = ColorStateList(states, intArrayOf(0xff416487.toInt(), Color.WHITE, normal))
+        setStroke(dp(2), ColorStateList(states, intArrayOf(ACCENT, ACCENT, Color.TRANSPARENT)))
     }
     setOnClickListener { click() }
 }
 
 class MainActivity : Activity() {
+    val television by lazy {
+        (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) ||
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    }
     private val work = Executors.newSingleThreadExecutor()
     private lateinit var root: FrameLayout
     private lateinit var login: ScrollView
@@ -65,6 +81,17 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (television) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.insetsController?.hide(WindowInsets.Type.systemBars())
+                window.insetsController?.systemBarsBehavior =
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+        }
         root = FrameLayout(this)
         root.setOnApplyWindowInsetsListener { view, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
@@ -87,14 +114,22 @@ class MainActivity : Activity() {
     }
 
     private fun show(view: View) {
+        if (television) root.getChildAt(0)?.let { page -> page.tag = page.findFocus() }
         root.removeAllViews()
         root.addView(view, MATCH, MATCH)
+        if (television && view !is Player) {
+            view.post {
+                if (view.parent === root && (view.tag as? View)?.requestFocus() != true) {
+                    view.restoreDefaultFocus()
+                }
+            }
+        }
     }
 
     private fun home(): ScrollView {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(32), dp(24), dp(32))
+            if (!television) setPadding(dp(24), dp(32), dp(24), dp(32))
         }
         fun row(view: View, gap: Int = 12) {
             form.addView(view, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(gap) })
@@ -104,21 +139,22 @@ class MainActivity : Activity() {
             addView(ImageView(context).apply { setImageResource(R.drawable.iris) }, dp(64), dp(64))
             addView(label("Iris", 36).apply { setTypeface(typeface, Typeface.BOLD); setPadding(dp(12), 0, 0, 0) })
         }
-        row(brand, 0)
-        row(label("连接 WebDAV", 21), 26)
-        row(label("输入共享目录地址，建议使用 HTTPS 和只读账号。", 14, MUTED), 6)
+        if (!television) row(brand, 0)
+        row(label("连接 WebDAV", if (television) 24 else 21), if (television) 0 else 26)
+        row(label("输入共享目录地址，建议使用 HTTPS 和只读账号。", if (television) 16 else 14, MUTED), 6)
         fun field(hintText: String, type: Int) = EditText(this).apply {
             hint = hintText
             setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or type
-            textSize = 16f
+            textSize = if (television) 18f else 16f
+            imeOptions = EditorInfo.IME_ACTION_NEXT
             minHeight = dp(52)
             setHintTextColor(MUTED)
             setPadding(dp(16), 0, dp(16), 0)
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
                 setColor(0xff191c23.toInt())
-                setStroke(dp(1), ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                setStroke(dp(if (television) 2 else 1), ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
                     intArrayOf(ACCENT, 0xff323640.toInt())))
             }
             row(this)
@@ -126,7 +162,9 @@ class MainActivity : Activity() {
         val address = field("https://nas.example.com:5006/", InputType.TYPE_TEXT_VARIATION_URI)
         val user = field("用户名（可选）", InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
         password = field("密码（仅本次使用）", InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        address.isFocusedByDefault = television
         password.isSaveEnabled = false
+        password.imeOptions = EditorInfo.IME_ACTION_DONE
         error = label("", 14, 0xffffb4a9.toInt()).apply { visibility = View.GONE }
         row(error)
         fun connect() {
@@ -140,14 +178,49 @@ class MainActivity : Activity() {
                     .setNegativeButton("取消", null).setPositiveButton("继续") { _, _ -> start() }.show()
             } else start()
         }
-        password.setOnEditorActionListener { _, _, _ -> connect(); true }
+        password.setOnEditorActionListener { _, action, event ->
+            when {
+                action == EditorInfo.IME_ACTION_DONE -> { connect(); true }
+                event?.keyCode == KeyEvent.KEYCODE_ENTER -> {
+                    if (event.action == KeyEvent.ACTION_UP) connect()
+                    true
+                }
+                else -> false
+            }
+        }
         row(action("连接", true) { connect() }, 18)
         val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        row(action("打开本机文件夹") {
-            try { startActivityForResult(picker, 1) }
-            catch (_: android.content.ActivityNotFoundException) { report("这台设备没有系统文件选择器，请使用 WebDAV") }
-        })
-        row(label("选择包含 BDMV 的文件夹，或播放 M2TS、MTS 和 TS 文件。仅支持未加密内容。", 13, MUTED), 18)
+        val local = picker.resolveActivity(packageManager) != null
+        if (local || !television) {
+            row(action("打开本机文件夹") {
+                try { startActivityForResult(picker, 1) }
+                catch (_: android.content.ActivityNotFoundException) { report("这台设备没有系统文件选择器，请使用 WebDAV") }
+            })
+        }
+        val help = "选择包含 BDMV 的文件夹，或播放 M2TS、MTS 和 TS 文件。仅支持未加密内容。"
+        if (television) {
+            val intro = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, 0, dp(TV_SIDE), 0)
+                addView(brand)
+                addView(label("蓝光原盘播放", 26).apply { setPadding(0, dp(28), 0, dp(12)) })
+                addView(label(help, 17, MUTED).apply { setLineSpacing(0f, 1.25f) })
+                if (!local) addView(label("电视没有系统文件选择器，可通过 WebDAV 连接 NAS。", 16, ACCENT)
+                    .apply { setPadding(0, dp(18), 0, 0) })
+            }
+            val columns = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(TV_SIDE), dp(TV_TOP), dp(TV_SIDE), dp(TV_TOP))
+                addView(intro, LinearLayout.LayoutParams(0, WRAP, 1f))
+                addView(form, LinearLayout.LayoutParams(0, WRAP, 1.2f))
+            }
+            return ScrollView(this).apply {
+                descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                isFillViewport = true
+                addView(columns, MATCH, WRAP)
+            }
+        }
+        row(label(help, 13, MUTED), 18)
         val center = FrameLayout(this).apply {
             addView(form, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
             addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
@@ -214,24 +287,38 @@ class MainActivity : Activity() {
     private fun directory(storage: Source, folder: Entry, entries: List<Entry>): View {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), 0)
+            if (television) setPadding(dp(TV_SIDE), dp(TV_TOP), dp(TV_SIDE), dp(TV_TOP))
+            else setPadding(dp(20), dp(18), dp(20), 0)
         }
         val title = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(action("返回") { back() })
-            addView(label(folder.name, 21).apply {
+            addView(label(folder.name, if (television) 24 else 21).apply {
                 setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(dp(16), 0, 0, 0)
-            })
+                setPadding(dp(16), 0, dp(16), 0)
+            }, LinearLayout.LayoutParams(0, WRAP, 1f))
         }
         page.addView(title, MATCH, WRAP)
         val disc = entries.any { it.directory && it.name.equals("BDMV", true) }
-        if (disc) page.addView(action("播放蓝光原盘", true) { play(storage, folder) },
-            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(20) })
+        if (disc) {
+            val start = action("播放蓝光原盘", true) { play(storage, folder) }
+            start.isFocusedByDefault = television
+            if (television) title.addView(start)
+            else page.addView(start, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(20) })
+        }
         if (entries.isEmpty()) page.addView(label("这里没有文件夹或可播放的视频", 16, MUTED)
             .apply { gravity = Gravity.CENTER }, MATCH, MATCH)
         else page.addView(ListView(this).apply {
             setPadding(0, dp(12), 0, 0)
+            if (television) {
+                isFocusedByDefault = !disc
+                selector = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(0xff243c55.toInt())
+                    setStroke(dp(2), ACCENT)
+                }
+                divider = null
+            }
             adapter = object : BaseAdapter() {
                 override fun getCount() = entries.size
                 override fun getItem(i: Int) = entries[i]
@@ -240,8 +327,8 @@ class MainActivity : Activity() {
                     val line = recycled as? LinearLayout ?: LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
                         setPadding(dp(10), dp(14), dp(10), dp(14))
-                        addView(label("", 17).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        addView(label("", 13, MUTED))
+                        addView(label("", if (television) 20 else 17).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        addView(label("", if (television) 15 else 13, MUTED))
                     }
                     val item = entries[i]
                     (line.getChildAt(0) as TextView).text = item.name
@@ -262,15 +349,24 @@ class MainActivity : Activity() {
     }
 
     private fun play(storage: Source, item: Entry) {
-        val screen = Player(this, storage, item) { back() }
+        val screen = Player(this, storage, item) { leavePlayer() }
         player = screen
         show(screen)
         screen.start()
     }
 
+    private fun leavePlayer() {
+        player?.close()
+        player = null
+        show(stack.last())
+    }
+
     private fun back() {
         when {
-            player != null -> { player?.close(); player = null }
+            player != null -> {
+                if (player?.dismissControls() != true) leavePlayer()
+                return
+            }
             loading -> { ++request; loading = false; source?.cancel() }
             stack.isNotEmpty() -> stack.removeAt(stack.lastIndex)
             else -> { finish(); return }
@@ -281,7 +377,7 @@ class MainActivity : Activity() {
 
     override fun onBackPressed() = back()
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && player?.key(event.keyCode) == true) return true
+        if (player?.key(event) == true) return true
         return super.dispatchKeyEvent(event)
     }
 

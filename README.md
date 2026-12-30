@@ -6,7 +6,7 @@
 
 <p align="center" dir="ltr"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
 
-Play unencrypted Blu-rays with their original menus on Mac, iPhone and Android.
+Play unencrypted Blu-rays with their original menus on Mac, iPhone, Android TV and Android phones.
 
 [**All releases**](https://github.com/Zichao-xu/Iris/releases)
 
@@ -14,12 +14,12 @@ Play unencrypted Blu-rays with their original menus on Mac, iPhone and Android.
 
 - macOS 26+ · Apple silicon · **[Iris 0.4.0 (ZIP)](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/Iris-v0.4.0-arm64.zip)** · [Mac guide](docs/macos.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/SHA256SUMS)
 - iOS 17+ · **[Iris v2 (IPA)](https://github.com/Zichao-xu/Iris/releases/download/v2/Iris-iOS-v2.ipa)** · Chinese interface · Sign the IPA before installing · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v2/SHA256SUMS)
-- Android 8.0+ · **[Iris 0.1.0 (APK)](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.0/Iris-Android-v0.1.0.apk)** · ARM · Simplified Chinese · [Android guide (Chinese)](Android/README.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.0/SHA256SUMS)
+- Android TV / Android 8.0+ · **[Iris 0.1.1 (APK)](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.1/Iris-Android-TV-v0.1.1.apk)** · ARM · Simplified Chinese · [Android guide (Chinese)](Android/README.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.1/SHA256SUMS)
 
 ## Features
 
 - **Disc menus** — Pick an episode, jump to a chapter, or browse extras from the original HDMV menu.
-- **NAS playback** — Open Blu-ray folders on your phone directly over WebDAV.
+- **NAS playback** — Open Blu-ray folders on your TV or phone over WebDAV.
 - **Subtitles on Mac** — Load bilingual SRT, ASS, or SSA files and adjust timing as you watch.
 
 ## Screenshots
