@@ -28,6 +28,9 @@ interface Source {
     fun list(folder: Entry): List<Entry>
     fun open(item: Entry): SourceFile
     fun cancel() {}
+    // Closing the browser must not interrupt the player or its subtitle requests.
+    fun session(): Source = this
+    val identity: String get() = root.id
 }
 
 abstract class SourceFile(val size: Long) : Closeable {
@@ -36,6 +39,7 @@ abstract class SourceFile(val size: Long) : Closeable {
 }
 
 class Local(private val resolver: ContentResolver, private val tree: Uri) : Source {
+    override val identity get() = tree.toString()
     override val root = Entry("本机文件夹", DocumentsContract.getTreeDocumentId(tree), true)
     override fun list(folder: Entry): List<Entry> {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.id)
@@ -66,7 +70,14 @@ class Local(private val resolver: ContentResolver, private val tree: Uri) : Sour
 
 class SourceError(val description: String) : IOException()
 
-class WebDav(address: String, user: String, password: String) : Source {
+class WebDav(private val address: String, private val user: String, private val password: String) : Source {
+    companion object { const val DEFAULT_AHEAD = 32 } // WebDAVDiscSource.defaultAheadMiB
+    @Volatile var ahead = 0 // Navigation, subtitles and cast sessions never buffer speculatively.
+    @Volatile var buffered = 0
+    @Volatile var onReadFailed: (() -> Unit)? = null
+    private val readers = java.util.concurrent.ConcurrentHashMap.newKeySet<Window>()
+    override fun session() = WebDav(address, user, password)
+    override val identity get() = Server(base.toString(), user).id
     private val base = (if ("://" in address) address else "https://$address").trimEnd('/').plus("/").toHttpUrl()
     init {
         require(base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null)
@@ -78,10 +89,65 @@ class WebDav(address: String, user: String, password: String) : Source {
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
 
-    override fun cancel() = client.dispatcher.cancelAll()
+    override fun cancel() {
+        client.dispatcher.cancelAll()
+        readers.forEach { it.close() }
+    }
 
-    private fun request(item: Entry): Request.Builder = Request.Builder().url(item.id).apply {
-        if (authorization != null) header("Authorization", authorization)
+    // Bound speculative reads by the user-selected window; release immediately on a seek.
+    private inner class Window(val response: Response, val depth: Int) {
+        val queue = java.util.concurrent.ArrayBlockingQueue<ByteBuffer>(depth)
+        var current: ByteBuffer? = null
+        @Volatile var stopped = false
+        val thread = Thread({
+            try {
+                val input = response.body!!.byteStream()
+                while (!stopped) {
+                    val block = ByteArray(1 shl 20)
+                    var used = 0
+                    while (used < block.size && !stopped) {
+                        val n = input.read(block,used,block.size-used)
+                        if (n < 0) break
+                        used += n
+                    }
+                    if (used > 0 && !stopped) queue.put(ByteBuffer.wrap(block,0,used))
+                    if (used < block.size) break
+                }
+            } catch (_: Exception) {
+                // The consumer sees an early EOF and reconnects at its last verified offset.
+            } finally {
+                response.close()
+                if (!stopped) runCatching { queue.put(ByteBuffer.allocate(0)) }
+            }
+        },"Iris prefetch")
+        init { readers.add(this); thread.start() }
+        fun read(into: ByteBuffer): Int {
+            if (stopped) throw IOException()
+            val block = current?.takeIf { it.hasRemaining() } ?: queue.take().also { current = it }
+            val n = minOf(block.remaining(),into.remaining())
+            if (n == 0) throw IOException()
+            into.put(block.array(),block.position(),n)
+            block.position(block.position()+n)
+            buffered = (queue.size shl 20) + block.remaining()
+            return n
+        }
+        fun close() {
+            stopped = true
+            thread.interrupt()
+            queue.clear()
+            queue.offer(ByteBuffer.allocate(0))
+            readers.remove(this)
+            buffered = 0
+        }
+    }
+
+    private fun request(item: Entry): Request.Builder {
+        val url = item.id.toHttpUrl()
+        require(url.scheme == base.scheme && url.host == base.host && url.port == base.port &&
+            url.encodedPath.startsWith(base.encodedPath))
+        return Request.Builder().url(url).apply {
+            if (authorization != null) header("Authorization", authorization)
+        }
     }
 
     override fun list(folder: Entry): List<Entry> {
@@ -91,7 +157,7 @@ class WebDav(address: String, user: String, password: String) : Source {
         client.newCall(request).execute().use { response ->
             when (response.code) {
                 207 -> Unit
-                401, 403 -> throw SourceError("无法访问，请检查用户名、密码和读取权限")
+                401, 403 -> throw SourceError("用户名或密码不对")
                 404 -> throw SourceError("找不到文件夹，请检查地址")
                 else -> throw SourceError("请填写 WebDAV 最终地址，包括端口和共享路径")
             }
@@ -140,20 +206,40 @@ class WebDav(address: String, user: String, password: String) : Source {
         if (length < 0) { first?.close(); throw IOException() }
         return object : SourceFile(length) {
             private var stream = first
+            private var window: Window? = null
             private var next = 0L
+            private fun openRange(offset: Long, depth: Int) {
+                val response = stream ?: range(item,offset)
+                if (depth > 0) { window = Window(response,depth); stream = null }
+                else stream = response
+                next = offset
+            }
             override fun read(offset: Long, buffer: ByteBuffer): Int {
                 if (offset >= size) return 0
-                if (offset != next || stream == null) {
-                    close()
-                    stream = range(item, offset)
-                    next = offset
+                val depth = if (item.video && size > (1 shl 20)) ahead else 0
+                if (offset != next || (window?.depth ?: 0) != depth) close()
+                for (attempt in 1..3) {
+                    try {
+                        if (window == null) openRange(offset,depth)
+                        val n = window?.read(buffer) ?: stream!!.body!!.source().read(buffer)
+                        if (n <= 0) throw IOException()
+                        next += n
+                        return n
+                    } catch (failure: IOException) {
+                        val cancelled = window?.stopped == true
+                        close()
+                        if (cancelled || !item.video) throw failure
+                        if (attempt == 3 || failure is SourceError || failure is java.net.SocketTimeoutException) {
+                            onReadFailed?.invoke()
+                            throw failure
+                        }
+                    }
                 }
-                val n = stream!!.body!!.source().read(buffer)
-                if (n <= 0) throw SourceError("视频读取中断，请重新打开")
-                next += n
-                return n
+                throw SourceError("视频读取中断，请重新打开")
             }
             override fun close() {
+                window?.close()
+                window = null
                 stream?.close()
                 stream = null
             }

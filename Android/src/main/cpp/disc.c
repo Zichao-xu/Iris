@@ -5,6 +5,7 @@
 #include <string.h>
 #include "iris_disc.h"
 #include "iris_bdj.h"
+#include "secondary.h"
 
 // The public mobile packages use libbluray's main-title fallback for BD-J.
 void iris_bdj_bind(iris_bdj *context) { (void)context; }
@@ -13,6 +14,9 @@ typedef struct {
     jobject host;
     jmethodID list, open, size, read, close, stream, change;
     iris_disc *disc;
+    secondary_pg pg;
+    jmethodID caption;
+    unsigned packet_offset;
 } session;
 
 static JavaVM *vm;
@@ -115,7 +119,7 @@ static void changed(void *ctx) {
 #define SESSION ((session *)(intptr_t)handle)
 #define DISC (SESSION->disc)
 
-JNI(jlong, create)(JNIEnv *env, jobject self) {
+JNI(jlong, create)(JNIEnv *env, jobject self, jlongArray saved) {
     jclass host = (*env)->GetObjectClass(env, self);
     jclass file = (*env)->FindClass(env, "io/github/zichaoxu/iris/SourceFile");
     if (!file) return 0;
@@ -127,18 +131,26 @@ JNI(jlong, create)(JNIEnv *env, jobject self) {
     s->read = (*env)->GetMethodID(env, file, "read", "(JLjava/nio/ByteBuffer;)I");
     s->close = (*env)->GetMethodID(env, file, "close", "()V");
     s->stream = (*env)->GetMethodID(env, host, "onStream", "(IZ)V");
+    s->caption = (*env)->GetMethodID(env, host, "onCaption", "(IIJIIILjava/nio/ByteBuffer;)V");
     s->change = (*env)->GetMethodID(env, host, "onChange", "()V");
     if ((*env)->ExceptionCheck(env)) { free(s); return 0; }
     s->host = (*env)->NewGlobalRef(env, self);
     if (!s->host) { free(s); return 0; }
     iris_io io = {s, list, open_file, read_file, close_file};
     iris_events events = {s, stream, changed};
-    s->disc = iris_disc_open(io, events, "zho", NULL, (iris_bookmark){.playlist = -1});
+    iris_bookmark resume = {.title = -1, .playlist = -1};
+    if (saved && (*env)->GetArrayLength(env, saved) == 5) {
+        jlong m[5];
+        (*env)->GetLongArrayRegion(env, saved, 0, 5, m);
+        resume = (iris_bookmark){m[0],m[1],m[2],m[3],m[4]};
+    }
+    s->disc = iris_disc_open(io, events, "zho", NULL, resume);
     return (jlong)(intptr_t)s;
 }
 
 JNI(void, stop)(JNIEnv *env, jobject self, jlong handle) { iris_disc_stop(DISC); }
 JNI(void, destroy)(JNIEnv *env, jobject self, jlong handle) {
+    pg_reset(&SESSION->pg);
     iris_disc_close(DISC);
     (*env)->DeleteGlobalRef(env, SESSION->host);
     free(SESSION);
@@ -147,9 +159,19 @@ JNI(void, press)(JNIEnv *env, jobject self, jlong handle, jint key) { iris_disc_
 JNI(void, tap)(JNIEnv *env, jobject self, jlong handle, jint x, jint y) { iris_disc_tap(DISC, x, y); }
 JNI(void, seek)(JNIEnv *env, jobject self, jlong handle, jlong ms) { iris_disc_seek(DISC, ms); }
 
-JNI(jint, pull)(JNIEnv *env, jobject self, jlong handle, jint generation, jobject buffer) {
-    return (jint)iris_disc_stream_read(DISC, generation, (*env)->GetDirectBufferAddress(env, buffer),
-                                      (*env)->GetDirectBufferCapacity(env, buffer));
+JNI(jint, pull)(JNIEnv *env, jobject self, jlong handle, jint generation, jobject buffer, jint pid) {
+    uint8_t *bytes = (*env)->GetDirectBufferAddress(env, buffer);
+    int n = (int)iris_disc_stream_read(DISC, generation, bytes, (*env)->GetDirectBufferCapacity(env, buffer));
+    if (n > 0) {
+        session *s = SESSION;
+        if (generation != s->pg.generation) s->packet_offset = 0;
+        // Reads can split a 192-byte source packet when the core ring wraps.
+        unsigned skip = pid == s->pg.pid ? 0 : (192 - s->packet_offset) % 192;
+        if (skip > (unsigned)n) skip = n;
+        s->packet_offset = (s->packet_offset + n) % 192;
+        if (skip < (unsigned)n) pg_push(&s->pg,env,s->host,s->caption,generation,pid,bytes+skip,n-skip);
+    }
+    return n;
 }
 JNI(jlong, position)(JNIEnv *env, jobject self, jlong handle, jint generation, jlong ms) {
     // LibVLC shows elapsed time from the first packet, the core works in PTS.
@@ -163,7 +185,8 @@ JNI(jlongArray, status)(JNIEnv *env, jobject self, jlong handle) {
     int visible = iris_disc_copy_overlay(DISC, NULL, &w, &h);
     jlong values[] = {st.error[0] != 0, st.has_menus, st.java_menus, st.duration_ms,
                       st.overlay_serial, visible ? w : 0, visible ? h : 0, st.missed_taps,
-                      st.audio_pid, st.subtitle_pid, st.paused_by_disc, st.menu_visible};
+                      st.audio_pid, st.subtitle_pid, st.paused_by_disc, st.menu_visible, st.playlist,
+                      st.chapter_count, st.popup_available, st.chinese_pg_pid, st.title};
     int n = sizeof values / sizeof *values;
     jlongArray result = (*env)->NewLongArray(env, n);
     if (result) (*env)->SetLongArrayRegion(env, result, 0, n, values);
@@ -186,4 +209,34 @@ JNI(jboolean, paint)(JNIEnv *env, jobject self, jlong handle, jobject bitmap) {
     }
     AndroidBitmap_unlockPixels(env, bitmap);
     return ok;
+}
+
+JNI(jlong, chapter)(JNIEnv *env, jobject self, jlong handle, jint index, jboolean jump) {
+    if (jump) iris_disc_chapter(DISC, index);
+    return iris_disc_chapter_start(DISC, index);
+}
+JNI(void, mix)(JNIEnv *env, jobject self, jlong handle, jint playlist, jint lead, jint bed, jfloat level) {
+    iris_disc_mix(DISC, playlist, lead, bed, level);
+}
+JNI(jint, pairs)(JNIEnv *env, jobject self, jlong handle) { return iris_disc_pairs(DISC); }
+JNI(jlongArray, bookmark)(JNIEnv *env, jobject self, jlong handle, jint generation, jlong ms) {
+    iris_bookmark m = {.playlist = -1};
+    if (iris_disc_title_time(DISC, generation, ms / 1000.0 + IRIS_TIMELINE_START / 90000.0, NULL, &m) < 0 ||
+        m.title == 0 || m.title == 0xffff || m.playlist < 0 || m.item < 0 || m.clip < 0 || m.elapsed_ms < 0) return NULL;
+    jlong values[] = {m.title, m.playlist, m.item, m.clip, m.elapsed_ms};
+    jlongArray out = (*env)->NewLongArray(env, 5);
+    if (out) (*env)->SetLongArrayRegion(env, out, 0, 5, values);
+    return out;
+}
+JNI(jint, clip)(JNIEnv *env, jobject self, jlong handle, jint playlist) {
+    return iris_disc_single_clip(DISC, playlist);
+}
+JNI(jdoubleArray, preview)(JNIEnv *env, jobject self, jlong handle, jint playlist, jlong ms) {
+    double pts, fraction;
+    int clip = iris_disc_preview_clip(DISC, playlist, ms/1000.0, &pts, &fraction);
+    if (clip < 0) return NULL;
+    jdouble values[] = {clip, pts};
+    jdoubleArray result = (*env)->NewDoubleArray(env,2);
+    if (result) (*env)->SetDoubleArrayRegion(env,result,0,2,values);
+    return result;
 }

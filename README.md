@@ -14,7 +14,7 @@ Play unencrypted Blu-rays with their original menus on Mac, iPhone, Android TV a
 
 - macOS 26+ · Apple silicon · **[Iris 0.4.0 (ZIP)](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/Iris-v0.4.0-arm64.zip)** · [Mac guide](docs/macos.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/SHA256SUMS)
 - iOS 17+ · **[Iris v2 (IPA)](https://github.com/Zichao-xu/Iris/releases/download/v2/Iris-iOS-v2.ipa)** · Chinese interface · Sign the IPA before installing · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v2/SHA256SUMS)
-- Android TV / Android 8.0+ · **[Iris 0.1.1 (APK)](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.1/Iris-Android-TV-v0.1.1.apk)** · ARM · Simplified Chinese · [Android guide (Chinese)](Android/README.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.1/SHA256SUMS)
+- Android TV / Android 8.0+ · **[Iris 0.2.0 (APK)](https://github.com/Zichao-xu/Iris/releases/download/android-v0.2.0/Iris-Android-v0.2.0.apk)** · ARM · Simplified Chinese · [Android guide (Chinese)](Android/README.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/android-v0.2.0/SHA256SUMS)
 
 ## Features
 

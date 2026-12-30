@@ -159,16 +159,7 @@ static BD_DIR_H *open_dir(void *handle, const char *path) {
 
 // ---- menu graphics ----
 
-static uint8_t clamp(double v) { return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)(v + 0.5); }
-
-/// BT.709 limited range to premultiplied BGRA.
-static uint32_t colour(BD_PG_PALETTE_ENTRY e) {
-    double y = 1.16438 * (e.Y - 16), cr = e.Cr - 128.0, cb = e.Cb - 128.0, a = e.T / 255.0;
-    uint32_t r = clamp(clamp(y + 1.79274 * cr) * a);
-    uint32_t g = clamp(clamp(y - 0.21325 * cb - 0.53291 * cr) * a);
-    uint32_t b = clamp(clamp(y + 2.11240 * cb) * a);
-    return (uint32_t)e.T << 24 | r << 16 | g << 8 | b;
-}
+#include "palette.h"
 
 static void overlay(void *handle, const BD_OVERLAY *ov) {
     iris_disc *d = handle;
@@ -202,7 +193,7 @@ static void overlay(void *handle, const BD_OVERLAY *ov) {
             case BD_OVERLAY_DRAW:
                 if (fits && ov->palette && ov->img) {
                     uint32_t table[256];
-                    for (int i = 0; i < 256; i++) table[i] = colour(ov->palette[i]);
+                    for (int i = 0; i < 256; i++) table[i] = iris_colour(ov->palette[i]);
                     const BD_PG_RLE_ELEM *run = ov->img;
                     size_t total = (size_t)ov->w * ov->h;
                     for (size_t at = 0; at < total; run++) {

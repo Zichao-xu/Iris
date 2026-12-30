@@ -33,7 +33,11 @@ ASSBridge *assbridge_create(const char *fonts_path) {
     b->frame_interval = 41;
     b->renderer = ass_renderer_init(b->library);
     if (!b->renderer) { ass_library_done(b->library); free(b); return NULL; }
+#ifdef __ANDROID__
+    ass_set_fonts(b->renderer, NULL, "Noto Sans SC", ASS_FONTPROVIDER_AUTODETECT, NULL, 0);
+#else
     ass_set_fonts(b->renderer, NULL, "PingFang SC", ASS_FONTPROVIDER_CORETEXT, NULL, 0);
+#endif
     ass_set_cache_limits(b->renderer, 10000, 32);
     ass_set_use_margins(b->renderer, 0);
     return b;

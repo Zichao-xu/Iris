@@ -1,8 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 project_dir="${0:A:h:h}"
-version="0.17.5"
-checksum="2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
+source "$project_dir/scripts/ass-version.sh"
 archive="$project_dir/Downloads/libass-$version.tar.xz"
 source_dir="$project_dir/Dependencies/libass-$version"
 prefix="$project_dir/Dependencies/ASS"

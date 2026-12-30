@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <queries>
@@ -7,6 +11,7 @@
     </queries>
     <application android:label="Iris" android:icon="@drawable/iris" android:banner="@drawable/tv_banner"
         android:theme="@style/Iris" android:allowBackup="false" android:usesCleartextTraffic="true">
+        <service android:name=".AudioService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <activity android:name=".MainActivity" android:banner="@drawable/tv_banner"
             android:configChanges="screenSize|smallestScreenSize|orientation|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" android:exported="true">

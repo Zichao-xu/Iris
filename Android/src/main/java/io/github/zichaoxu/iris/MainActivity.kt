@@ -3,63 +3,19 @@
 package io.github.zichaoxu.iris
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.text.InputType
 import android.text.format.Formatter
-import android.view.Gravity
-import android.view.KeyEvent
-import android.view.View
-import android.view.ViewGroup
-import android.view.WindowInsets
-import android.view.inputmethod.EditorInfo
+import android.view.*
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import java.util.concurrent.Executors
-
-const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
-const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-const val ACCENT = 0xffb3d4ff.toInt()
-const val MUTED = 0xffa7afbc.toInt()
-
-// Keep TV text and actions inside the 5% overscan margin of Android TV's 960 × 540 dp canvas.
-const val TV_SIDE = 48
-const val TV_TOP = 27
-
-fun Context.dp(value: Int) = (resources.displayMetrics.density * value).toInt()
-fun Context.label(title: String, size: Int = 16, color: Int = Color.WHITE) = TextView(this).apply {
-    text = title
-    textSize = size.toFloat()
-    setTextColor(color)
-}
-fun Context.action(title: String, primary: Boolean = false, click: () -> Unit) = Button(this).apply {
-    text = title
-    isAllCaps = false
-    textSize = 15f
-    minWidth = dp(48)
-    minHeight = dp(48)
-    setPadding(dp(14), 0, dp(14), 0)
-    val states = arrayOf(intArrayOf(android.R.attr.state_pressed),
-        intArrayOf(android.R.attr.state_focused), intArrayOf())
-    setTextColor(ColorStateList(states, intArrayOf(Color.WHITE, Color.BLACK,
-        if (primary) Color.BLACK else Color.WHITE)))
-    val normal = if (primary) ACCENT else 0xe6292e38.toInt()
-    background = GradientDrawable().apply {
-        cornerRadius = dp(14).toFloat()
-        color = ColorStateList(states, intArrayOf(0xff416487.toInt(), Color.WHITE, normal))
-        setStroke(dp(2), ColorStateList(states, intArrayOf(ACCENT, ACCENT, Color.TRANSPARENT)))
-    }
-    setOnClickListener { click() }
-}
 
 class MainActivity : Activity() {
     val television by lazy {
@@ -68,325 +24,368 @@ class MainActivity : Activity() {
             intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) ||
             !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     }
-    private val work = Executors.newSingleThreadExecutor()
+    val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+    val book by lazy { ServerBook(this) }
+    private val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+    val canPick get() = picker.resolveActivity(packageManager) != null
+    private val worker = Executors.newCachedThreadPool()
     private lateinit var root: FrameLayout
-    private lateinit var login: ScrollView
-    private lateinit var error: TextView
-    private lateinit var password: EditText
-    private var source: Source? = null
+    private lateinit var browser: FrameLayout
+    private var login: Login? = null
     private var player: Player? = null
-    private val stack = mutableListOf<View>()
-    private var loading = false
+    private var location: Folder? = null
+    private var origin: Folder? = null
     private var request = 0
+    private var pending: Source? = null
+    private var forcedPortrait = false
+
+    private class Folder(val storage: Source, val entry: Entry, val parent: Folder?, val entries: List<Entry>) {
+        var selected = 0
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (television) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        browser = FrameLayout(this)
+        root.addView(browser, MATCH, MATCH)
+        root.setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
-                window.insetsController?.hide(WindowInsets.Type.systemBars())
-                window.insetsController?.systemBarsBehavior =
-                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                val edges = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                placeEdges(edges.left,edges.top,edges.right,edges.bottom)
+                login?.keyboard(insets.isVisible(WindowInsets.Type.ime()))
             } else {
-                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            }
-        }
-        root = FrameLayout(this)
-        root.setOnApplyWindowInsetsListener { view, insets ->
-            if (Build.VERSION.SDK_INT >= 30) {
-                val edges = insets.getInsets(WindowInsets.Type.systemBars() or
-                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
-            } else {
-                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                placeEdges(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
                     insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                login?.keyboard(insets.systemWindowInsetBottom > insets.stableInsetBottom)
             }
             insets
         }
         setContentView(root)
-        login = home()
-        show(login)
-        if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
-        }
+        render()
+        if (state == null) login?.autoconnect()
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
     }
 
-    private fun show(view: View) {
-        if (television) root.getChildAt(0)?.let { page -> page.tag = page.findFocus() }
-        root.removeAllViews()
-        root.addView(view, MATCH, MATCH)
-        if (television && view !is Player) {
-            view.post {
-                if (view.parent === root && (view.tag as? View)?.requestFocus() != true) {
-                    view.restoreDefaultFocus()
-                }
+    private fun placeEdges(left: Int, top: Int, right: Int, bottom: Int) {
+        browser.setPadding(left,top,right,bottom)
+        player?.safeArea(left,top,right,bottom)
+    }
+    private fun orient() {
+        root.requestApplyInsets()
+        val home = location == null && player == null
+        if (!television && resources.configuration.smallestScreenWidthDp >= 600) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            requestedOrientation = when {
+                television -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                home || (forcedPortrait && !browser.isShown) -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                browser.isShown || prefs.getBoolean("player.landscape", true) -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_USER
             }
         }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val controller = window.insetsController
+            if (home && !television) controller?.show(WindowInsets.Type.systemBars())
+            else {
+                controller?.hide(WindowInsets.Type.systemBars())
+                controller?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else window.decorView.systemUiVisibility = if (home && !television) View.SYSTEM_UI_FLAG_VISIBLE
+            else View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
     }
 
-    private fun home(): ScrollView {
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            if (!television) setPadding(dp(24), dp(32), dp(24), dp(32))
-        }
-        fun row(view: View, gap: Int = 12) {
-            form.addView(view, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(gap) })
-        }
-        val brand = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(ImageView(context).apply { setImageResource(R.drawable.iris) }, dp(64), dp(64))
-            addView(label("Iris", 36).apply { setTypeface(typeface, Typeface.BOLD); setPadding(dp(12), 0, 0, 0) })
-        }
-        if (!television) row(brand, 0)
-        row(label("连接 WebDAV", if (television) 24 else 21), if (television) 0 else 26)
-        row(label("输入共享目录地址，建议使用 HTTPS 和只读账号。", if (television) 16 else 14, MUTED), 6)
-        fun field(hintText: String, type: Int) = EditText(this).apply {
-            hint = hintText
-            setSingleLine()
-            inputType = InputType.TYPE_CLASS_TEXT or type
-            textSize = if (television) 18f else 16f
-            imeOptions = EditorInfo.IME_ACTION_NEXT
-            minHeight = dp(52)
-            setHintTextColor(MUTED)
-            setPadding(dp(16), 0, dp(16), 0)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(0xff191c23.toInt())
-                setStroke(dp(if (television) 2 else 1), ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-                    intArrayOf(ACCENT, 0xff323640.toInt())))
-            }
-            row(this)
-        }
-        val address = field("https://nas.example.com:5006/", InputType.TYPE_TEXT_VARIATION_URI)
-        val user = field("用户名（可选）", InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        password = field("密码（仅本次使用）", InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        address.isFocusedByDefault = television
-        password.isSaveEnabled = false
-        password.imeOptions = EditorInfo.IME_ACTION_DONE
-        error = label("", 14, 0xffffb4a9.toInt()).apply { visibility = View.GONE }
-        row(error)
-        fun connect() {
-            val url = address.text.toString().trim()
-            val remote = try { WebDav(url, user.text.toString().trim(), password.text.toString()) }
-                catch (_: IllegalArgumentException) { report("请输入有效的 WebDAV 地址，账号和密码请分开填写"); return }
-            fun start() = browse(remote, remote.root)
-            if (remote.cleartext) {
-                android.app.AlertDialog.Builder(this).setTitle("使用明文连接？")
-                    .setMessage("HTTP 会明文传输账号、密码和影片内容。请仅在可信网络中使用。")
-                    .setNegativeButton("取消", null).setPositiveButton("继续") { _, _ -> start() }.show()
-            } else start()
-        }
-        password.setOnEditorActionListener { _, action, event ->
-            when {
-                action == EditorInfo.IME_ACTION_DONE -> { connect(); true }
-                event?.keyCode == KeyEvent.KEYCODE_ENTER -> {
-                    if (event.action == KeyEvent.ACTION_UP) connect()
-                    true
-                }
-                else -> false
-            }
-        }
-        row(action("连接", true) { connect() }, 18)
-        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        val local = picker.resolveActivity(packageManager) != null
-        if (local || !television) {
-            row(action("打开本机文件夹") {
-                try { startActivityForResult(picker, 1) }
-                catch (_: android.content.ActivityNotFoundException) { report("这台设备没有系统文件选择器，请使用 WebDAV") }
-            })
-        }
-        val help = "选择包含 BDMV 的文件夹，或播放 M2TS、MTS 和 TS 文件。仅支持未加密内容。"
-        if (television) {
-            val intro = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, 0, dp(TV_SIDE), 0)
-                addView(brand)
-                addView(label("蓝光原盘播放", 26).apply { setPadding(0, dp(28), 0, dp(12)) })
-                addView(label(help, 17, MUTED).apply { setLineSpacing(0f, 1.25f) })
-                if (!local) addView(label("电视没有系统文件选择器，可通过 WebDAV 连接 NAS。", 16, ACCENT)
-                    .apply { setPadding(0, dp(18), 0, 0) })
-            }
-            val columns = LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(TV_SIDE), dp(TV_TOP), dp(TV_SIDE), dp(TV_TOP))
-                addView(intro, LinearLayout.LayoutParams(0, WRAP, 1f))
-                addView(form, LinearLayout.LayoutParams(0, WRAP, 1.2f))
-            }
-            return ScrollView(this).apply {
-                descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-                isFillViewport = true
-                addView(columns, MATCH, WRAP)
-            }
-        }
-        row(label(help, 13, MUTED), 18)
-        val center = FrameLayout(this).apply {
-            addView(form, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
-            addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                val width = minOf(view.width, dp(500))
-                if (form.layoutParams.width != width) form.layoutParams = form.layoutParams.apply { this.width = width }
-            }
-        }
-        return ScrollView(this).apply { isFillViewport = true; addView(center, MATCH, WRAP) }
+    fun rotate() { forcedPortrait = !forcedPortrait; orient() }
+    fun autoLandscape() { forcedPortrait = false; orient() }
+    fun pickFolder() {
+        try { startActivityForResult(picker, 1) }
+        catch (_: Exception) { login?.report("这台设备没有系统文件选择器，请使用 WebDAV") }
     }
-
-    private fun report(message: String) {
-        error.text = message
-        error.visibility = View.VISIBLE
-        error.post { error.requestRectangleOnScreen(android.graphics.Rect(0, 0, error.width, error.height)) }
+    fun pickSubtitle() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2)
+        } catch (_: Exception) { Toast.makeText(this, "没有可用的系统文件选择器", Toast.LENGTH_LONG).show() }
     }
-
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
-        if (code != 1 || result != RESULT_OK) return
-        val local = Local(contentResolver, data?.data ?: return)
-        browse(local, local.root)
+        if (result != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (code) {
+            1 -> {
+                val local = Local(contentResolver, uri)
+                load(local, local.root, null)
+            }
+            2 -> player?.importSubtitle(uri)
+        }
     }
 
-    private fun browse(storage: Source, folder: Entry) {
+    fun connect(server: Server, secret: String, remember: Boolean) {
+        if (pending != null) return
+        val storage = WebDav(server.address, server.user, secret)
+        load(storage, storage.root, null, connecting = true) { book.save(server, secret, remember) }
+    }
+    fun forgot(server: Server) {
+        if (origin?.storage?.identity == WebDav(server.address, server.user, "").identity) origin = null
+    }
+    private fun cancel() {
+        ++request
+        pending?.cancel()
+        pending = null
+    }
+    private fun load(storage: Source, entry: Entry, parent: Folder?, connecting: Boolean = false, save: (() -> Unit)? = null) {
+        cancel()
+        val ticket = request
+        pending = storage
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken, 0)
-        error.visibility = View.GONE
-        source = storage
-        loading = true
-        val ticket = ++request
-        show(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val busy = column().apply {
             gravity = Gravity.CENTER
+            pad(20)
             addView(ProgressBar(context))
-            addView(label("正在读取文件夹…", 16).apply { setPadding(0, dp(18), 0, dp(20)) })
-            addView(action("取消") { back() })
-        })
-        work.execute {
+            row(label(if (connecting) "正在连接…" else "正在读取目录", 16).apply { gravity = Gravity.CENTER }, 12)
+            row(action(if (connecting) "返回登录页" else "取消") { back() }, 12)
+        }
+        if (connecting && player == null) replace(busy) else panel(busy, entry.name, parent != null)
+        worker.execute {
             val result = runCatching {
-                storage.list(folder).filter { it.directory || it.video }
-                    .sortedWith(compareByDescending<Entry> { it.directory }.thenBy { it.name.lowercase() })
+                val all = storage.list(entry)
+                val visible = all.filter { !it.name.startsWith(".") && (it.directory || it.video) }
+                    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                val single = visible.singleOrNull()?.takeIf { it.directory }
+                val mounted = if (connecting && single != null && all.any { it.name == ".iris-subtitles" && it.directory })
+                    single.takeIf { runCatching { storage.list(it).any(Entry::bdmv) }.getOrDefault(false) } else null
+                Folder(storage, entry, parent, visible) to mounted
             }
             runOnUiThread {
                 if (ticket != request) return@runOnUiThread
-                loading = false
-                result.fold({ entries ->
-                    password.text.clear()
-                    val page = directory(storage, folder, entries)
-                    stack.add(page)
-                    show(page)
-                }, { exception ->
-                    val message = (exception as? SourceError)?.description ?: when (exception) {
-                        is javax.net.ssl.SSLException -> "无法验证安全连接，请检查 HTTPS 证书和端口"
-                        is SecurityException -> "没有读取权限，请重新选择文件夹"
-                        else -> "无法读取文件夹，请检查地址、网络和权限"
+                pending = null
+                result.fold({ (folder, mounted) ->
+                    if (runCatching { save?.invoke() }.isFailure) {
+                        render("无法更新密码保存设置，请解锁设备后重试")
+                        return@runOnUiThread
                     }
-                    show(stack.lastOrNull() ?: login)
-                    if (stack.isEmpty()) { source = null; report(message) }
-                    else Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    login = null
+                    if (mounted != null) {
+                        location = null
+                        play(storage, mounted)
+                    } else {
+                        location = folder
+                        render()
+                    }
+                }, { cause ->
+                    val message = when (cause) {
+                        is SourceError -> cause.description
+                        is javax.net.ssl.SSLException -> "这台服务器的证书不受信任"
+                        is SecurityException -> "没有读取权限，请重新选择文件夹"
+                        else -> "连不上这个地址，请检查地址、端口，以及设备是否在同一个网络"
+                    }
+                    if (location == null) render(message)
+                    else panel(column().apply {
+                        row(label(message, 15).apply { pad(12) })
+                        row(action("重试") { load(storage, entry, parent) })
+                    }, entry.name, true, backAction = { render() })
                 })
             }
         }
     }
 
-    private fun directory(storage: Source, folder: Entry, entries: List<Entry>): View {
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            if (television) setPadding(dp(TV_SIDE), dp(TV_TOP), dp(TV_SIDE), dp(TV_TOP))
-            else setPadding(dp(20), dp(18), dp(20), 0)
+    private fun replace(view: View) {
+        browser.removeAllViews()
+        browser.visible(true)
+        browser.addView(view, MATCH, MATCH)
+        player?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        player?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        orient()
+        if (television) view.post { if (view.isShown) view.restoreDefaultFocus() }
+    }
+
+    private fun render(problem: String? = null) {
+        val current = location
+        if (current == null) {
+            val form = login ?: Login(this, player != null).also { login = it }
+            (form.parent as? ViewGroup)?.removeView(form)
+            if (player == null) replace(form) else panel(form, "添加 NAS", false)
+            if (problem != null) form.report(problem)
+            return
         }
-        val title = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(action("返回") { back() })
-            addView(label(folder.name, if (television) 24 else 21).apply {
-                setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(dp(16), 0, dp(16), 0)
-            }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val disc = current.entries.any(Entry::bdmv)
+        val heading = when {
+            current.parent == null -> "片源"
+            disc -> "光盘文件"
+            else -> current.entry.name
         }
-        page.addView(title, MATCH, WRAP)
-        val disc = entries.any { it.directory && it.name.equals("BDMV", true) }
-        if (disc) {
-            val start = action("播放蓝光原盘", true) { play(storage, folder) }
-            start.isFocusedByDefault = television
-            if (television) title.addView(start)
-            else page.addView(start, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(20) })
-        }
-        if (entries.isEmpty()) page.addView(label("这里没有文件夹或可播放的视频", 16, MUTED)
-            .apply { gravity = Gravity.CENTER }, MATCH, MATCH)
-        else page.addView(ListView(this).apply {
-            setPadding(0, dp(12), 0, 0)
-            if (television) {
-                isFocusedByDefault = !disc
-                selector = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(0xff243c55.toInt())
-                    setStroke(dp(2), ACCENT)
+        val list = ListView(this).apply {
+            divider = null
+            pad(8)
+            selector = surface(0xff243c55.toInt(), 12, 0xffaed6ff.toInt())
+            if (disc) {
+                val first = FrameLayout(context).apply { addView(sourceRow(Glyph.PLAY,"播放蓝光原盘","")) }
+                addHeaderView(first,null,true)
+                val ticket = request
+                val metadata = current.storage.session()
+                worker.execute {
+                    val title = runCatching {
+                        val id = Identity.read(metadata,current.entry)
+                        if (id.title != null) Catalog.read(metadata,id,-1,longArrayOf()).title else null
+                    }.getOrNull()
+                    if (title != null) runOnUiThread {
+                        if (ticket == request && location === current && first.isAttachedToWindow) {
+                            first.removeAllViews()
+                            first.addView(sourceRow(Glyph.PLAY,title,"播放蓝光原盘"))
+                        }
+                    }
                 }
-                divider = null
             }
+            if (current.entries.isEmpty()) addHeaderView(label("此目录没有蓝光原盘或可播放的视频", 15, MUTED)
+                .apply { pad(16) }, null, false)
             adapter = object : BaseAdapter() {
-                override fun getCount() = entries.size
-                override fun getItem(i: Int) = entries[i]
+                override fun getCount() = current.entries.size
+                override fun getItem(i: Int) = current.entries[i]
                 override fun getItemId(i: Int) = i.toLong()
                 override fun getView(i: Int, recycled: View?, parent: ViewGroup): View {
-                    val line = recycled as? LinearLayout ?: LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(10), dp(14), dp(10), dp(14))
-                        addView(label("", if (television) 20 else 17).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
-                        addView(label("", if (television) 15 else 13, MUTED))
-                    }
-                    val item = entries[i]
-                    (line.getChildAt(0) as TextView).text = item.name
-                    (line.getChildAt(1) as TextView).text = when {
-                        item.directory -> "文件夹  ›"
-                        item.size > 0 -> "视频  ·  " + Formatter.formatFileSize(context, item.size)
-                        else -> "视频"
-                    }
-                    return line
+                    val item = getItem(i)
+                    val detail = if (item.video && item.size > 0) Formatter.formatFileSize(context, item.size) else ""
+                    return sourceRow(if (item.directory) Glyph.FOLDER else Glyph.FILM, item.name, detail)
                 }
             }
-            setOnItemClickListener { _, _, i, _ ->
-                val item = entries[i]
-                if (item.directory) browse(storage, item) else play(storage, item)
+            isFocusedByDefault = true
+            setSelection(current.selected)
+            setOnItemClickListener { _, _, index, _ ->
+                current.selected = index
+                if (disc && index == 0) play(current.storage, current.entry)
+                else {
+                    val item = current.entries[index - headerViewsCount]
+                    if (item.directory) load(current.storage, item, current)
+                    else play(current.storage, item)
+                }
             }
-        }, MATCH, MATCH)
-        return page
+        }
+        panel(list, heading, true, reload = { load(current.storage, current.entry, current.parent) })
     }
 
-    private fun play(storage: Source, item: Entry) {
-        val screen = Player(this, storage, item) { leavePlayer() }
+    private fun sourceRow(icon: Glyph, title: String, detail: String) = line().apply {
+        pad(8, 7)
+        minimumHeight = dp(if (television) 62 else 48)
+        addView(Symbol(context, icon), dp(28), dp(30))
+        flex(column().apply {
+            pad(10, 0)
+            row(label(title, if (television) 20 else 16, bold = true).apply {
+                maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            if (detail.isNotEmpty()) row(label(detail, if (television) 15 else 12, MUTED), 3)
+        })
+        if (icon == Glyph.FOLDER) addView(Symbol(context, Glyph.RIGHT, 14).apply { tint = MUTED }, dp(18), dp(24))
+    }
+
+    private fun panel(body: View, name: String, parent: Boolean, reload: (() -> Unit)? = null, backAction: () -> Unit = { back() }) {
+        val header = line().apply {
+            pad(0, 4)
+            if (parent) addView(icon(Glyph.LEFT, "上一级", backAction))
+            flex(label(name, if (television) 21 else 17, bold = true).apply {
+                oneLine(); pad(if (parent) 2 else 16, 0)
+            })
+            if (reload != null) addView(icon(Glyph.RETRY, "刷新", reload))
+            if (player != null) addView(icon(Glyph.CLOSE, "收起片源") { hideBrowser() })
+        }
+        val card = column().apply {
+            background = surface(0xee262628.toInt(), 24, 0x20ffffff)
+            clipToOutline = true
+            isClickable = true
+            row(header)
+            row(View(context).apply { setBackgroundColor(0x30ffffff) }, height = 1)
+            row(body)
+        }
+        val surface = line().apply {
+            if (television) pad(TV_SIDE, TV_TOP) else pad(12)
+            if (player != null) {
+                setBackgroundColor(0x3d000000)
+                setOnClickListener { hideBrowser() }
+            }
+            addView(if (player == null) DiscArt(context) else View(context), LinearLayout.LayoutParams(0, MATCH, 1f))
+            addView(card, LinearLayout.LayoutParams(dp(if (television) 486 else 354), WRAP))
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                val w = minOf(dp(if (television) 486 else 354), v.width - v.paddingLeft - v.paddingRight)
+                if (w > 0 && card.layoutParams.width != w) card.layoutParams = card.layoutParams.apply { width = w }
+            }
+        }
+        replace(surface)
+    }
+
+    fun browse() { if (pending == null) render() }
+    private fun hideBrowser() {
+        cancel()
+        login?.mask()
+        browser.visible(false)
+        browser.removeAllViews()
+        player?.apply {
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            requestFocus()
+        }
+        orient()
+    }
+    fun versions(item: Entry): List<Entry> {
+        val (title,height) = item.version ?: return emptyList()
+        return origin?.entries.orEmpty().filter {
+            val version = it.version
+            version != null && version.first == title && version.second != height
+        }.sortedByDescending { it.version?.second }
+    }
+    fun changeVersion(old: Player, item: Entry) {
+        if (old !== player || browser.isShown) return
+        location = origin
+        play(old.source, item, old.position(), old.paused)
+    }
+
+    fun restart(old: Player, beginning: Boolean = false) {
+        if (old !== player || browser.isShown) return
+        location = origin
+        val key = old.identity?.key
+        if (beginning && key != null) prefs.edit().remove((if (old.item.directory) "disc." else "file.") + key).apply()
+        play(old.source,old.item)
+    }
+    private fun play(storage: Source, item: Entry, startAt: Long? = null, paused: Boolean = false) {
+        player?.let { it.close(); root.removeView(it) }
+        origin = location
+        login = null
+        forcedPortrait = false
+        val screen = Player(this, storage.session(), item, startAt, paused)
         player = screen
-        show(screen)
+        root.addView(screen, 0, FrameLayout.LayoutParams(MATCH, MATCH))
+        hideBrowser()
         screen.start()
     }
-
-    private fun leavePlayer() {
-        player?.close()
+    val hasDirectory get() = origin != null
+    fun leavePlayer(home: Boolean = false) {
+        cancel()
+        player?.let { it.close(); root.removeView(it) }
         player = null
-        show(stack.last())
+        login = null
+        location = if (home) null else origin
+        origin = null
+        render()
     }
 
     private fun back() {
         when {
-            player != null -> {
-                if (player?.dismissControls() != true) leavePlayer()
-                return
-            }
-            loading -> { ++request; loading = false; source?.cancel() }
-            stack.isNotEmpty() -> stack.removeAt(stack.lastIndex)
-            else -> { finish(); return }
+            pending != null -> { cancel(); render() }
+            !browser.isShown && player != null -> if (player?.dismissControls() != true) leavePlayer()
+            location != null -> { location = location?.parent; render() }
+            player != null -> hideBrowser()
+            else -> finish()
         }
-        if (stack.isEmpty()) { source?.cancel(); source = null }
-        show(stack.lastOrNull() ?: login)
     }
-
     override fun onBackPressed() = back()
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (player?.key(event) == true) return true
+        if (!browser.isShown && player?.key(event) == true) return true
         return super.dispatchKeyEvent(event)
     }
-
-    override fun onPause() { player?.pause(); super.onPause() }
+    override fun onPause() { login?.mask(); player?.suspendVideo(); super.onPause() }
+    override fun onResume() { super.onResume(); player?.resumeVideo() }
     override fun onDestroy() {
-        ++request
+        cancel()
         player?.close()
-        source?.cancel()
-        work.shutdownNow()
+        worker.shutdownNow()
         super.onDestroy()
     }
 }
+private val Entry.bdmv get() = directory && name.equals("BDMV", true)

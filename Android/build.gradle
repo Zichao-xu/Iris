@@ -11,8 +11,8 @@ android {
     defaultConfig {
         minSdk 26 // StorageManager.openProxyFileDescriptor for seekable network files
         targetSdk 36
-        versionCode 2
-        versionName '0.1.1'
+        versionCode 3
+        versionName '0.2.0'
         ndk { abiFilters.addAll(targets) }
     }
     sourceSets.main {
@@ -26,14 +26,28 @@ android {
     }
 }
 kotlin { jvmToolchain(17) }
+configurations { vlcArchive { transitive = false } }
 dependencies {
-    implementation 'org.videolan.android:libvlc-all:3.7.8'
+    def vlc = 'org.videolan.android:libvlc-all:3.7.8'
+    implementation vlc
+    vlcArchive vlc + '@aar'
+    implementation 'org.tukaani:xz:1.10'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 }
 
 def disc = tasks.register('compileDisc', Exec) {
     workingDir rootDir
     commandLine 'sh', 'build-disc.sh', android.ndkDirectory, android.defaultConfig.minSdk, *targets
+    inputs.files(configurations.vlcArchive)
+    doFirst {
+        project.copy {
+            from zipTree(configurations.vlcArchive.singleFile)
+            include 'jni/*/libvlc.so'
+            into 'build/disc'
+        }
+    }
+    inputs.files('../Sources/CASSBridge', '../scripts/ass-version.sh',
+            '../Core/Sources/IrisCore/DualASS.js', '../iOS/SubtitleFonts', '../iOS/Notices')
     inputs.files('build-disc.sh', 'src/main/cpp', '../Core/Sources/CIrisDisc',
             '../Resources/Iris.xcassets/AppIcon.appiconset', '../LICENSE', '../THIRD_PARTY_NOTICES.md')
     inputs.property('abis', targets)

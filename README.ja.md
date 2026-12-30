@@ -14,7 +14,7 @@ Mac、iPhone、Android TV、Android スマートフォンで暗号化されて�
 
 - macOS 26+ · Apple シリコン · **[Iris 0.4.0 (ZIP)](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/Iris-v0.4.0-arm64.zip)** · [Mac 版ガイド（英語）](docs/macos.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/SHA256SUMS)
 - iOS 17+ · **[Iris v2 (IPA)](https://github.com/Zichao-xu/Iris/releases/download/v2/Iris-iOS-v2.ipa)** · 画面表示は簡体字中国語 · インストール前に IPA への署名が必要です · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v2/SHA256SUMS)
-- Android TV / Android 8.0+ · **[Iris 0.1.1 (APK)](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.1/Iris-Android-TV-v0.1.1.apk)** · ARM · 画面表示は簡体字中国語 · [Android 版ガイド（中国語）](Android/README.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.1/SHA256SUMS)
+- Android TV / Android 8.0+ · **[Iris 0.2.0 (APK)](https://github.com/Zichao-xu/Iris/releases/download/android-v0.2.0/Iris-Android-v0.2.0.apk)** · ARM · 画面表示は簡体字中国語 · [Android 版ガイド（中国語）](Android/README.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/android-v0.2.0/SHA256SUMS)
 
 ## 機能
 
