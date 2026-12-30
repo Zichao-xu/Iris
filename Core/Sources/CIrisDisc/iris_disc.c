@@ -22,7 +22,6 @@ enum {
     SEGMENTS = 64,
     COMMANDS = 32,
 };
-#define TIMELINE_START 900000    // 10 s, leaves room for frames before a clip's in-time
 #define PTS_MASK 0x1ffffffffLL
 
 typedef struct { int kind, a, b; int64_t value; } command;
@@ -496,7 +495,7 @@ static void settle(iris_disc *d) {
     int restart = jump || d->playlist_changed == 2 || !d->generation || d->ended;
     if (restart) {
         begin_generation(d, jump);
-        begin_segment(d, TIMELINE_START);
+        begin_segment(d, IRIS_TIMELINE_START);
     } else if (moved || d->item_changed) {
         begin_segment(d, d->next_base);      // the finished clip's length says where
     }
@@ -662,7 +661,7 @@ iris_disc *iris_disc_open(iris_io io, iris_events events, const char *language, 
     d->ring = malloc(RING);
     d->bd = bd_init();
     d->state.title = d->state.playlist = d->state.audio_pid = d->state.subtitle_pid = d->state.chinese_pg_pid = -1;
-    d->base = TIMELINE_START;
+    d->base = IRIS_TIMELINE_START;
     pthread_mutex_init(&d->lock, NULL);
     pthread_cond_init(&d->wake, NULL);
     // Subtitles go to the engine, which has the exact video clock.

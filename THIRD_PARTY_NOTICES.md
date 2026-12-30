@@ -3,6 +3,12 @@
 Iris interoperates with the following third-party components. They
 are not authored by this project and remain subject to their own licenses.
 
+## Android
+
+- [LibVLC Android 3.7.8](https://code.videolan.org/videolan/libvlcjni) and its bundled playback libraries use the official [VideoLAN AAR](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/). See [VLC sources](https://www.videolan.org/vlc/download-sources.html) and the [LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html).
+- [libbluray 1.5.0 with libudfread 1.2.0](https://download.videolan.org/pub/videolan/libbluray/1.5.0/libbluray-1.5.0.tar.xz) is built from the unmodified source archive under LGPL 2.1 or later. Its license is included in the APK. [Build instructions](Android/README.md) and the [native build script](Android/build-disc.sh) allow rebuilding and relinking the native library.
+- [Kotlin](https://kotlinlang.org/), [AndroidX](https://developer.android.com/jetpack/androidx), [OkHttp](https://square.github.io/okhttp/) and [Okio](https://square.github.io/okio/) are distributed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
 ## iOS
 
 Iris for iOS uses the [MPVKit 1.1.1](https://github.com/mpvkit/MPVKit/tree/1.1.1) package, including libmpv, FFmpeg and libbluray. The build uses the LGPL v3 MPVKit product. See its [dependency manifest](https://github.com/mpvkit/MPVKit/blob/1.1.1/Package.swift), the [license texts](iOS/Notices/), and the [build instructions](iOS/README.md#build-from-source). The release IPA omits the optional BD-J runtime and its assets.

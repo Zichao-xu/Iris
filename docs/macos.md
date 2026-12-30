@@ -1,12 +1,12 @@
 # Iris for Mac
 
-[Download for Mac](https://github.com/Zichao-xu/Iris/releases/tag/v0.3.1) · [Keyboard shortcuts](#keyboard-shortcuts) · [Build from source](#build-from-source)
+[Download for Mac](https://github.com/Zichao-xu/Iris/releases/tag/v0.4.0) · [Keyboard shortcuts](#keyboard-shortcuts) · [Build from source](#build-from-source)
 
 ## Getting started
 
 Use an Apple Silicon Mac running macOS 26 or later. Unzip the download and open the app. The package includes libbluray.
 
-Version [0.3.1](https://github.com/Zichao-xu/Iris/releases/tag/v0.3.1) uses the former name **BD Menu Player**. Look for `BDMenuPlayer-v0.3.1-arm64.zip`. This build is not notarized by Apple. On first launch, macOS may ask you to confirm opening it in **System Settings → Privacy & Security**.
+Download `Iris-v0.4.0-arm64.zip`. Iris imports the subtitle library from its predecessor, BD Menu Player, on first launch. This build is not notarized by Apple. On first launch, macOS may ask you to confirm opening it in **System Settings → Privacy & Security**.
 
 Insert a disc to open its menu. Move the pointer to show the controls. Select ⓘ for disc information and subtitle settings. The controls hide after two seconds of inactivity or when the pointer leaves the window.
 
@@ -31,9 +31,9 @@ HDMV discs can offer a pop-up menu during playback. BD-J menus depend on the Jav
 
 ## Subtitles
 
-Load an SRT, ASS, or SSA file and adjust its timing during playback. Version 0.3.1 has limited support for ASS styling and placement.
+Load an SRT, ASS, or SSA file and adjust its timing during playback.
 
-The [source build](../RELEASE_NOTES.md) uses libass for positioning, animation, drawing, and karaoke effects. Import the matching fonts to preserve the original appearance. Iris substitutes missing fonts and shows a warning. HDR subtitle colors have not been verified.
+[Iris 0.4.0](../RELEASE_NOTES.md) uses libass for positioning, animation, drawing, and karaoke effects. Import the matching fonts to preserve the original appearance. Iris substitutes missing fonts and shows a warning. HDR subtitle colors have not been verified.
 
 - Save the timing offset to recall it for the same disc and title. Only confirmed matches apply automatically.
 - To combine episode files, confirm where each episode starts. Conflicting styles, font attachments, or canvas sizes prevent merging.
@@ -54,6 +54,8 @@ open .build/Iris.app
 ```
 
 The VLC setup script downloads the Apple Silicon build of VLC 3.0.23 from [VideoLAN](https://www.videolan.org/). To use a local copy, pass the path to `VLC.app` as the script's first argument. The runtime stays in the Git-ignored `Dependencies/` directory.
+
+When building on a newer macOS, use dependencies targeting macOS 26 or earlier. The packager prefers matching dylib names under `Dependencies/Compat/lib/` and checks deployment targets before signing. For 0.4.0 we used FreeType 2.14.3, HarfBuzz 14.4.0, GLib 2.88.3, Fontconfig 2.18.3 and libpng 1.6.58. Set `FREETYPE_CFLAGS`, `FREETYPE_LIBS`, `HARFBUZZ_CFLAGS` and `HARFBUZZ_LIBS` to those prefixes when running `scripts/setup-ass.sh` if Homebrew points to newer versions.
 
 Run `swift test` for the standard suite. To include physical disc tests, point `IRIS_TEST_DISC` at a mounted disc.
 

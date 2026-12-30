@@ -6,19 +6,20 @@
 
 <p align="center" dir="ltr"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <strong>日本語</strong></p>
 
-Mac と iPhone で暗号化されていないブルーレイを再生し、オリジナルのメニューから作品を選べます。
+Mac、iPhone、Android で暗号化されていないブルーレイを再生し、オリジナルのメニューから作品を選べます。
 
 [**すべてのリリース**](https://github.com/Zichao-xu/Iris/releases)
 
 ## ダウンロード
 
-- macOS 26+ · Apple シリコン · **[BD Menu Player 0.3.1 (ZIP)](https://github.com/Zichao-xu/Iris/releases/download/v0.3.1/BDMenuPlayer-v0.3.1-arm64.zip)** · [Mac 版ガイド（英語）](docs/macos.md)
+- macOS 26+ · Apple シリコン · **[Iris 0.4.0 (ZIP)](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/Iris-v0.4.0-arm64.zip)** · [Mac 版ガイド（英語）](docs/macos.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/SHA256SUMS)
 - iOS 17+ · **[Iris v2 (IPA)](https://github.com/Zichao-xu/Iris/releases/download/v2/Iris-iOS-v2.ipa)** · 画面表示は簡体字中国語 · インストール前に IPA への署名が必要です · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v2/SHA256SUMS)
+- Android 8.0+ · **[Iris 0.1.0 (APK)](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.0/Iris-Android-v0.1.0.apk)** · ARM · 画面表示は簡体字中国語 · [Android 版ガイド（中国語）](Android/README.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.0/SHA256SUMS)
 
 ## 機能
 
 - **ディスクメニュー**　オリジナルの HDMV メニューから、各話やチャプター、特典映像を選べます。
-- **NAS からの再生**　iPhone から WebDAV で NAS に直接接続し、ブルーレイのフォルダを開けます。
+- **NAS からの再生**　iPhone や Android から WebDAV で NAS に直接接続し、ブルーレイのフォルダを開けます。
 - **外部字幕（Mac 版）**　SRT・ASS・SSA 形式の二言語字幕を読み込み、再生中に表示タイミングを調整できます。
 
 ## スクリーンショット

@@ -6,14 +6,15 @@
 
 <p align="center" dir="ltr"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
 
-Play unencrypted Blu-rays with their original menus on Mac and iPhone.
+Play unencrypted Blu-rays with their original menus on Mac, iPhone and Android.
 
 [**All releases**](https://github.com/Zichao-xu/Iris/releases)
 
 ## Apps
 
-- macOS 26+ · Apple silicon · **[BD Menu Player 0.3.1 (ZIP)](https://github.com/Zichao-xu/Iris/releases/download/v0.3.1/BDMenuPlayer-v0.3.1-arm64.zip)** · [Mac guide](docs/macos.md)
+- macOS 26+ · Apple silicon · **[Iris 0.4.0 (ZIP)](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/Iris-v0.4.0-arm64.zip)** · [Mac guide](docs/macos.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v0.4.0/SHA256SUMS)
 - iOS 17+ · **[Iris v2 (IPA)](https://github.com/Zichao-xu/Iris/releases/download/v2/Iris-iOS-v2.ipa)** · Chinese interface · Sign the IPA before installing · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/v2/SHA256SUMS)
+- Android 8.0+ · **[Iris 0.1.0 (APK)](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.0/Iris-Android-v0.1.0.apk)** · ARM · Simplified Chinese · [Android guide (Chinese)](Android/README.md) · [SHA256](https://github.com/Zichao-xu/Iris/releases/download/android-v0.1.0/SHA256SUMS)
 
 ## Features
 

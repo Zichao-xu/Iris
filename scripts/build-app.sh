@@ -42,7 +42,20 @@ mkdir -p "$app_dir/Contents/Resources"
 
 cp "$project_dir/.build/out/Products/Release/Iris" "$app_dir/Contents/MacOS/Iris"
 cp "$project_dir/Resources/Info.plist" "$app_dir/Contents/Info.plist"
-cp "$project_dir/Resources/AppIcon.icns" "$app_dir/Contents/Resources/AppIcon.icns"
+# Use the same square artwork as iOS. macOS applies the icon mask.
+iconset="$project_dir/Resources/Iris.xcassets/AppIcon.appiconset"
+artwork="$iconset/$(plutil -extract images.0.filename raw "$iconset/Contents.json")"
+if [[ "$(sips -g pixelWidth -g pixelHeight -g hasAlpha "$artwork" | awk 'NR > 1 {print $2}')" != $'1024\n1024\nno' ]]; then
+    echo "AppIcon must be a 1024 × 1024 square without alpha. The system supplies the corners." >&2
+    exit 1
+fi
+icons="$project_dir/.build/AppIcon.iconset"
+mkdir -p "$icons"
+for size in 16 32 128 256 512; do
+    sips -Z "$size" "$artwork" --out "$icons/icon_${size}x${size}.png" >/dev/null
+    sips -Z "$((size * 2))" "$artwork" --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$app_dir/Contents/Resources/AppIcon.icns"
 cp "$project_dir/LICENSE" "$app_dir/Contents/Resources/LICENSE.txt"
 cp "$project_dir/THIRD_PARTY_NOTICES.md" "$app_dir/Contents/Resources/THIRD_PARTY_NOTICES.md"
 
@@ -85,7 +98,7 @@ bundle_dylib() {
     local source_root="${source:A:h:h}"
     local package_name="${source_root:h:t}"
     local license
-    for license in "$source_root"/LICENCE*(N) "$source_root"/LICENSE*(N) "$source_root"/COPYING*(N) "$source_root"/share/doc/*/COPYING*(N) "$source_root"/share/doc/*/LICENSE*(N); do
+    for license in "$source_root"/LICENCE*(N) "$source_root"/LICENSE*(N) "$source_root"/COPYING*(N) "$source_root"/LGPL-*.txt(N) "$source_root"/share/doc/*/COPYING*(N) "$source_root"/share/doc/*/LICENSE*(N); do
         [[ -f "$license" ]] || continue
         mkdir -p "$licenses_dir/$package_name"
         cp "$license" "$licenses_dir/$package_name/${license:t}"

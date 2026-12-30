@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+    id 'org.jetbrains.kotlin.android' version '2.2.10'
+}
+
+def targets = ['arm64-v8a', 'armeabi-v7a']
+android {
+    namespace 'io.github.zichaoxu.iris'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        minSdk 26 // StorageManager.openProxyFileDescriptor for seekable network files
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters.addAll(targets) }
+    }
+    sourceSets.main {
+        jniLibs.srcDir 'build/disc/libs'
+        assets.srcDir 'build/disc/notices'
+        res.srcDir 'build/disc/res'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+kotlin { jvmToolchain(17) }
+dependencies {
+    implementation 'org.videolan.android:libvlc-all:3.7.8'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}
+
+def disc = tasks.register('compileDisc', Exec) {
+    workingDir rootDir
+    commandLine 'sh', 'build-disc.sh', android.ndkDirectory, android.defaultConfig.minSdk, *targets
+    inputs.files('build-disc.sh', 'src/main/cpp', '../Core/Sources/CIrisDisc',
+            '../Resources/Iris.xcassets/AppIcon.appiconset', '../LICENSE', '../THIRD_PARTY_NOTICES.md')
+    inputs.property('abis', targets)
+    inputs.property('ndk', android.ndkVersion)
+    inputs.property('minSdk', android.defaultConfig.minSdk)
+    outputs.dirs('build/disc/libs', 'build/disc/notices', 'build/disc/res')
+}
+preBuild.dependsOn(disc)

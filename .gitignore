@@ -18,3 +18,11 @@ iOS/Info.plist
 
 Core/Sources/IrisCore/BDJ/*
 !Core/Sources/IrisCore/BDJ/README.txt
+
+Android/.gradle/
+Android/.kotlin/
+Android/build/
+Android/local.properties
+*.jks
+*.keystore
+*.p12

@@ -1,0 +1,9 @@
+<resources>
+    <style name="Iris" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#08090C</item>
+        <item name="android:colorAccent">#B3D4FF</item>
+        <item name="android:colorControlActivated">#B3D4FF</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

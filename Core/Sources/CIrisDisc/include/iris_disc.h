@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define IRIS_TIMELINE_START 900000    // 90 kHz PTS, leaves room for frames before the clip in-point
+
 #ifdef __cplusplus
 extern "C" {
 #endif
